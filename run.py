@@ -25,6 +25,19 @@ def _usage() -> str:
     return "Usage: python run.py messages.txt"
 
 
+def _set_message_status(
+    statuses: dict[str, dict], *, message_hash: str | None, message_id: str | None,
+    status: str, reason: str,
+) -> None:
+    key = message_hash or f"unhashed:{message_id}"
+    statuses[key] = {
+        "id": message_id,
+        "message_hash": message_hash,
+        "status": status,
+        "reason": reason,
+    }
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(_usage())
@@ -52,7 +65,7 @@ def main(argv: list[str]) -> int:
 
     tracer.add_decision(
         message_id=None,
-        rule="bootstrap",
+        rule="run_initialization",
         decision="initialized",
         details=(
             f"Loaded settings. primary={settings.primary_model}, fallback={settings.fallback_model}, "
@@ -76,6 +89,7 @@ def main(argv: list[str]) -> int:
             irrelevant=state.get("irrelevant_messages", []),
             decisions=state.get("decision_log", []),
             accepted=state.get("accepted_messages", []),
+            unreadable=state.get("unreadable_messages", []),
             changed_areas=[],
         )
         render_terminal_output(
@@ -96,6 +110,8 @@ def main(argv: list[str]) -> int:
     stale = list(state.get("stale_messages", []))
     irrelevant = list(state.get("irrelevant_messages", []))
     accepted = list(state.get("accepted_messages", []))
+    message_statuses = dict(state.get("message_statuses", {}))
+    unreadable = list(state.get("unreadable_messages", []))
     decision_log = list(state.get("decision_log", []))
 
     extracted_rows: list[dict] = []
@@ -121,20 +137,7 @@ def main(argv: list[str]) -> int:
             extracted_rows.extend(rows)
             unreadable_rows.extend(unreadable)
 
-    for row in unreadable_rows:
-        rejected.append({"id": row.get("id"), "reason": f"unreadable: {row.get('reason')}"})
-        tracer.add_decision(
-            message_id=row.get("id"),
-            rule="reader_failure",
-            decision="unreadable",
-            details=str(row.get("reason")),
-        )
-
     if first_run:
-        accepted.extend(
-            {"id": row.get("id"), "decision": row.get("kind", "fact")}
-            for row in extracted_rows if row.get("kind") != "irrelevant"
-        )
         resolved = resolve_records(extracted_rows, facts)
         candidate_facts = resolved["facts"]
         areas = impacted_areas(resolved["changed_keys"], full_recompute=True)
@@ -152,12 +155,31 @@ def main(argv: list[str]) -> int:
                 decision=d.get("decision", "applied"),
                 details=d.get("details", ""),
             )
-        for row in [*resolved["stale"], *resolved["irrelevant"]]:
-            decision_log.append({"message_id": row.get("id"), "rule": "message_resolution", "decision": "ignored", "details": row.get("reason", "")})
-            tracer.add_decision(message_id=row.get("id"), rule="message_resolution", decision="ignored", details=row.get("reason", ""))
+        stale_by_id: dict[str, list[dict]] = {}
+        for stale_row in resolved["stale"]:
+            stale_by_id.setdefault(str(stale_row.get("id")), []).append(stale_row)
+            if stale_row.get("message_hash"):
+                _set_message_status(
+                    message_statuses, message_hash=stale_row.get("message_hash"),
+                    message_id=stale_row.get("id"), status="stale", reason=stale_row.get("reason", ""),
+                )
+            decision_log.append({"message_id": stale_row.get("id"), "rule": "fact_supersession", "decision": "stale", "details": stale_row.get("reason", "")})
+            tracer.add_decision(message_id=stale_row.get("id"), rule="fact_supersession", decision="stale", details=stale_row.get("reason", ""))
+        irrelevant_by_id = {str(row.get("id")): row for row in resolved["irrelevant"]}
+        active_source_ids = {str(f.get("source_message_id")) for f in facts if f.get("source_message_id") is not None}
         for row in extracted_rows:
-            decision_log.append({"message_id": row.get("id"), "rule": "initial_message", "decision": "applied", "details": "message read into initial plan"})
-            tracer.add_decision(message_id=row.get("id"), rule="initial_message", decision="applied", details="message read into initial plan")
+            message_id = str(row.get("id"))
+            if message_id in irrelevant_by_id:
+                status, reason = "irrelevant", str(irrelevant_by_id[message_id].get("reason", "marked irrelevant by reader"))
+            elif message_id in stale_by_id and message_id not in active_source_ids:
+                status = "stale"
+                reason = "; ".join(str(item.get("reason", "superseded")) for item in stale_by_id[message_id])
+            else:
+                status = "accepted"
+                reason = "extracted facts applied to the initial plan" if row.get("items") else "message read; no actionable fact extracted"
+            _set_message_status(message_statuses, message_hash=row.get("msg_hash"), message_id=row.get("id"), status=status, reason=reason)
+            decision_log.append({"message_id": row.get("id"), "rule": "initial_message_status", "decision": status, "details": reason})
+            tracer.add_decision(message_id=row.get("id"), rule="initial_message_status", decision=status, details=reason)
     else:
         final_plan = previous_plan
         for row in extracted_rows:
@@ -165,8 +187,9 @@ def main(argv: list[str]) -> int:
                 resolved = resolve_records([row], facts)
                 irrelevant.extend(resolved["irrelevant"])
                 reason = resolved["irrelevant"][0].get("reason", "irrelevant message") if resolved["irrelevant"] else "irrelevant message"
-                decision_log.append({"message_id": row.get("id"), "rule": "irrelevant_filter", "decision": "ignored", "details": reason})
-                tracer.add_decision(message_id=row.get("id"), rule="irrelevant_filter", decision="ignored", details=reason)
+                _set_message_status(message_statuses, message_hash=row.get("msg_hash"), message_id=row.get("id"), status="irrelevant", reason=reason)
+                decision_log.append({"message_id": row.get("id"), "rule": "irrelevant_filter", "decision": "irrelevant", "details": reason})
+                tracer.add_decision(message_id=row.get("id"), rule="irrelevant_filter", decision="irrelevant", details=reason)
                 continue
             resolved = resolve_records([row], facts)
             candidate_facts = resolved["facts"]
@@ -185,17 +208,27 @@ def main(argv: list[str]) -> int:
                 irrelevant.extend(resolved["irrelevant"])
                 decision_log.extend(resolved["decisions"])
                 for stale_row in [*resolved["stale"], *resolved["irrelevant"]]:
-                    tracer.add_decision(message_id=stale_row.get("id"), rule="message_resolution", decision="ignored", details=stale_row.get("reason", ""))
-                accepted.append({"id": row.get("id"), "decision": "accepted"})
-                decision_log.append({"message_id": row.get("id"), "rule": "update_validation", "decision": "accepted", "details": "message applied to plan"})
+                    _set_message_status(message_statuses, message_hash=stale_row.get("message_hash"), message_id=stale_row.get("id"), status="stale", reason=stale_row.get("reason", ""))
+                    decision_log.append({"message_id": stale_row.get("id"), "rule": "fact_supersession", "decision": "stale", "details": stale_row.get("reason", "")})
+                    tracer.add_decision(message_id=stale_row.get("id"), rule="fact_supersession", decision="stale", details=stale_row.get("reason", ""))
+                current_stale = [item for item in resolved["stale"] if str(item.get("id")) == str(row.get("id"))]
+                current_active = any(str(f.get("source_message_id")) == str(row.get("id")) for f in facts)
+                if current_stale and not current_active:
+                    status, reason = "stale", "; ".join(str(item.get("reason", "superseded")) for item in current_stale)
+                else:
+                    status, reason = "accepted", "message applied to the plan"
+                _set_message_status(message_statuses, message_hash=row.get("msg_hash"), message_id=row.get("id"), status=status, reason=reason)
+                decision_log.append({"message_id": row.get("id"), "rule": "update_validation", "decision": status, "details": reason})
                 tracer.add_decision(
                     message_id=row.get("id"),
                     rule="update_validation",
-                    decision="accepted",
-                    details="message applied to plan",
+                    decision=status,
+                    details=reason,
                 )
             else:
                 rejected.append({"id": row.get("id"), "reason": verdict["reason"]})
+                _set_message_status(message_statuses, message_hash=row.get("msg_hash"), message_id=row.get("id"), status="rejected", reason=verdict["reason"])
+                decision_log.append({"message_id": row.get("id"), "rule": "update_validation", "decision": "rejected", "details": verdict["reason"]})
                 tracer.add_decision(
                     message_id=row.get("id"),
                     rule="update_validation",
@@ -204,13 +237,29 @@ def main(argv: list[str]) -> int:
                 )
 
     unreadable_ids = {row.get("id") for row in unreadable_rows}
+    message_hash_by_id = {m.msg_id: m.msg_hash for m in new_messages}
+    for row in unreadable_rows:
+        reason = str(row.get("reason", "model could not read this message"))
+        entry = {"id": row.get("id"), "reason": reason}
+        unreadable.append(entry)
+        _set_message_status(message_statuses, message_hash=message_hash_by_id.get(row.get("id")), message_id=row.get("id"), status="unreadable", reason=reason)
+        decision_log.append({"message_id": row.get("id"), "rule": "reader_failure", "decision": "unreadable", "details": reason})
+        tracer.add_decision(message_id=row.get("id"), rule="reader_failure", decision="unreadable", details=reason)
     mark_messages_processed(state, [m for m in new_messages if m.msg_id not in unreadable_ids])
+    statuses = list(message_statuses.values())
+    accepted = [row for row in statuses if row.get("status") == "accepted"]
+    stale = [row for row in statuses if row.get("status") == "stale"]
+    irrelevant = [row for row in statuses if row.get("status") == "irrelevant"]
+    rejected = [row for row in statuses if row.get("status") == "rejected"]
+    unreadable = [row for row in statuses if row.get("status") == "unreadable"]
     state["facts"] = facts
     state["plan"] = final_plan
     state["rejected_messages"] = rejected
     state["stale_messages"] = stale
     state["irrelevant_messages"] = irrelevant
     state["accepted_messages"] = accepted
+    state["message_statuses"] = message_statuses
+    state["unreadable_messages"] = unreadable
     state["decision_log"] = decision_log
     state.setdefault("trace_history", []).append(tracer.to_dict())
     state_store.save(state)
@@ -230,6 +279,7 @@ def main(argv: list[str]) -> int:
         irrelevant=irrelevant,
         decisions=decision_log,
         accepted=accepted,
+        unreadable=unreadable,
         changed_areas=areas if new_messages else [],
     )
 

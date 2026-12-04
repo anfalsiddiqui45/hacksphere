@@ -17,6 +17,7 @@ def _pretty(obj: object) -> str:
 def write_report(
     *, path: str, plan: dict, trace_dict: dict, rejected: list[dict], stale: list[dict],
     irrelevant: list[dict], decisions: list[dict], accepted: list[dict] | None = None,
+    unreadable: list[dict] | None = None,
     changed_areas: list[str] | None = None,
 ) -> None:
     changed_areas = set(changed_areas or plan.get("meta", {}).get("areas_recomputed", []))
@@ -34,7 +35,10 @@ def write_report(
         "medical_cost": (plan.get("medical") or {}).get("cost"),
         "budget_pools": (plan.get("budget") or {}).get("pools", {}),
     }
-    messages = {"accepted": accepted or [], "stale": stale, "irrelevant": irrelevant, "rejected": rejected}
+    messages = {
+        "accepted": accepted or [], "stale": stale, "irrelevant": irrelevant,
+        "rejected": rejected, "unreadable": unreadable or [],
+    }
     tabs: list[tuple[str, str, object]] = [("Overview", "overview", overview)]
     tabs.extend((area.title(), area, plan.get(area, {})) for area in AREAS)
     tabs.extend([("Trace", "trace", trace_dict), ("Messages", "messages", messages), ("Decisions", "decisions", decisions)])

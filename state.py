@@ -26,6 +26,8 @@ class StateStore:
 				"stale_messages": [],
 				"irrelevant_messages": [],
 				"decision_log": [],
+				"message_statuses": {},
+				"unreadable_messages": [],
 			}
 		try:
 			return json.loads(self.path.read_text(encoding="utf-8"))
@@ -41,6 +43,8 @@ class StateStore:
 				"stale_messages": [],
 				"irrelevant_messages": [],
 				"decision_log": [],
+				"message_statuses": {},
+				"unreadable_messages": [],
 			}
 
 	def save(self, data: dict[str, Any]) -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from parse import parse_messages_file
+from parse import parse_message_text, parse_messages_file
 from planner import build_plan
 from resolver import resolve_records
 from router import impacted_areas
@@ -166,6 +166,21 @@ def test_update_selects_new_messages_and_merges_saved_facts(tmp_path: Path):
     assert "Camp_A" in subjects
     assert "families" in subjects
     assert "displaced_people" in subjects
+
+
+def test_bracket_headers_parse_metadata_and_hash_content_not_id():
+    data_dir = Path(__file__).parent / "data"
+    parsed = parse_messages_file(data_dir / "bracket_header_sample.txt")[0]
+    assert parsed.msg_id == "case-1"
+    assert parsed.sender == "sender@example.invalid"
+    assert parsed.channel == "email"
+    assert parsed.date.endswith("-11-14")
+    assert parsed.text == "A sample message body."
+
+    original = parse_message_text("id: same\ntext: original body")
+    revised = parse_message_text("id: same\ntext: revised body")
+    assert original.msg_id == revised.msg_id
+    assert original.msg_hash != revised.msg_hash
 
 
 def test_trace_ends_with_this_runs_token_total():

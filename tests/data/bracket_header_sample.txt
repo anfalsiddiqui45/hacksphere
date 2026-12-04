@@ -1,0 +1,2 @@
+[case-1] From: sender@example.invalid | Channel: email | Date: 14 Nov
+A sample message body.

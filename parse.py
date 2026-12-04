@@ -28,6 +28,12 @@ DATE_FORMATS = [
 	"%d-%m-%Y %H:%M",
 	"%d/%m/%Y %H:%M",
 ]
+SHORT_DATE_FORMATS = ["%d %b", "%d %B", "%b %d", "%B %d"]
+COMBINED_HEADER = re.compile(
+	r"^\[(?P<id>[^\]]+)\]\s*From:\s*(?P<sender>.*?)\s*\|\s*"
+	r"Channel:\s*(?P<channel>.*?)\s*\|\s*Date:\s*(?P<date>.+?)\s*$",
+	re.IGNORECASE,
+)
 
 
 @dataclass
@@ -61,6 +67,12 @@ def _parse_date(raw_date: str) -> str:
 			return datetime.strptime(value, fmt).strftime("%Y-%m-%d")
 		except ValueError:
 			continue
+	for fmt in SHORT_DATE_FORMATS:
+		try:
+			parsed = datetime.strptime(value, fmt)
+			return parsed.replace(year=datetime.now().year).strftime("%Y-%m-%d")
+		except ValueError:
+			continue
 	# Keep original string if unknown; resolver can still compare lexically when needed.
 	return value
 
@@ -82,6 +94,14 @@ def _extract_message(block: str, index: int) -> ParsedMessage:
 
 		if text_mode:
 			body_lines.append(line)
+			continue
+
+		header = COMBINED_HEADER.match(stripped)
+		if header:
+			msg_id = _normalize_whitespace(header.group("id")) or msg_id
+			sender = header.group("sender").strip() or sender
+			channel = header.group("channel").strip() or channel
+			date = _parse_date(header.group("date"))
 			continue
 
 		matched = False
@@ -125,7 +145,10 @@ def split_message_blocks(content: str) -> list[str]:
 	content = content.replace("\r\n", "\n").replace("\r", "\n")
 
 	def split_by_headers(text: str) -> list[str]:
-		header_re = re.compile(r"(?im)^\s*(id|msg|message)\s*[:=-]\s*.+$")
+		header_re = re.compile(
+			r"(?im)^\s*(?:(?:id|msg|message)\s*[:=-]\s*.+|"
+			r"\[\s*[^\]]+\s*\]\s*From\s*:\s*.+)$"
+		)
 		starts = [m.start() for m in header_re.finditer(text)]
 		if not starts:
 			return [text.strip()] if text.strip() else []

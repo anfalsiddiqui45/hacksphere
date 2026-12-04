@@ -30,10 +30,14 @@ def resolve_relative_dates(date_text: str, message_date: str) -> str:
 
 
 def fact_key(item: dict[str, Any]) -> str:
+	area = str(item.get("area", "")).lower()
+	type_name = str(item.get("type", "")).lower()
+	if area == "food" and type_name in {"rate", "price"}:
+		type_name = "food_rate"
 	return "|".join(
 		[
-			str(item.get("area", "")),
-			str(item.get("type", "")),
+			area,
+			type_name,
 			str(item.get("subject", "")),
 			str(item.get("scope", "")),
 		]
@@ -61,6 +65,10 @@ def resolve_records(
 	irrelevant: list[dict[str, Any]] = []
 	decisions: list[dict[str, Any]] = []
 	changed_keys: set[str] = set()
+	higher_rule_source = next(
+		(row.get("id") for row in extracted_messages if _message_has_explicit_higher_rule(str(row.get("text", "")))),
+		None,
+	)
 
 	for row in extracted_messages:
 		msg_id = row.get("id")
@@ -78,13 +86,13 @@ def resolve_records(
 			continue
 
 		msg_dt = _safe_date(str(row.get("date", "")))
-		msg_text = str(row.get("text", ""))
-		explicit_higher = _message_has_explicit_higher_rule(msg_text)
+		explicit_higher = higher_rule_source is not None
 		for item in row.get("items", []):
 			item = dict(item)
 			if isinstance(item.get("value"), str):
 				item["value"] = resolve_relative_dates(item["value"], str(row.get("date", "")))
 			item["source_message_id"] = msg_id
+			item["source_message_hash"] = row.get("msg_hash")
 			item["source_date"] = row.get("date")
 			key = fact_key(item)
 			previous = active_by_key.get(key)
@@ -95,6 +103,46 @@ def resolve_records(
 				continue
 
 			prev_dt = _safe_date(str(previous.get("source_date", "")))
+			if str(item.get("type", "")).lower() == "count":
+				try:
+					prev_num = float(previous.get("value"))
+					new_num = float(item.get("value"))
+				except (TypeError, ValueError):
+					prev_num = new_num = None
+				if prev_num is not None and new_num is not None and prev_num != new_num:
+					choose_new = new_num >= prev_num if explicit_higher else new_num > prev_num
+					if choose_new:
+						active_by_key[key] = item
+						changed_keys.add(key)
+						stale.append({
+							"id": previous.get("source_message_id"),
+							"message_hash": previous.get("source_message_hash"),
+							"reason": f"count {new_num:g} selected over {prev_num:g}; higher-count rule from msg #{higher_rule_source}" if explicit_higher else f"count {new_num:g} selected as the higher value over {prev_num:g}",
+							"fact_key": key,
+						})
+						decisions.append({
+							"message_id": msg_id,
+							"rule_source_message_id": higher_rule_source,
+							"rule": "count_conflict_higher",
+							"decision": "selected_higher",
+							"details": f"{new_num:g} replaced {prev_num:g}" + (f" under the rule stated in msg #{higher_rule_source}" if explicit_higher else " because no different count rule was stated"),
+						})
+					else:
+						stale.append({
+							"id": msg_id,
+							"message_hash": row.get("msg_hash"),
+							"reason": f"count {new_num:g} was lower than active value {prev_num:g}; kept higher value",
+							"fact_key": key,
+						})
+						decisions.append({
+							"message_id": msg_id,
+							"rule_source_message_id": higher_rule_source,
+							"rule": "count_conflict_higher",
+							"decision": "kept_existing_higher",
+							"details": f"kept {prev_num:g} over {new_num:g} from msg #{msg_id}",
+						})
+					continue
+
 			newer = False
 			if msg_dt and prev_dt:
 				newer = msg_dt >= prev_dt
@@ -105,6 +153,7 @@ def resolve_records(
 				stale.append(
 					{
 						"id": previous.get("source_message_id"),
+						"message_hash": previous.get("source_message_hash"),
 						"reason": (
 							f"superseded by message #{msg_id} dated {row.get('date')}"
 						),
@@ -115,52 +164,14 @@ def resolve_records(
 				changed_keys.add(key)
 				continue
 
-			if item.get("type") == "count":
-				prev_value = previous.get("value")
-				new_value = item.get("value")
-				try:
-					prev_num = float(prev_value)
-					new_num = float(new_value)
-					choose_new = explicit_higher and new_num >= prev_num
-					if not explicit_higher:
-						choose_new = new_num > prev_num
-					if choose_new:
-						active_by_key[key] = item
-						changed_keys.add(key)
-						decisions.append(
-							{
-								"message_id": msg_id,
-								"rule": "count_conflict_higher",
-								"decision": "selected_higher",
-								"details": f"{new_num} replaced {prev_num}",
-							}
-						)
-					else:
-						stale.append(
-							{
-								"id": msg_id,
-								"reason": (
-									"count conflict; kept higher value from existing record"
-								),
-								"fact_key": key,
-							}
-						)
-				except (TypeError, ValueError):
-					stale.append(
-						{
-							"id": msg_id,
-							"reason": "non-numeric conflict on count; kept existing",
-							"fact_key": key,
-						}
-					)
-			else:
-				stale.append(
-					{
-						"id": msg_id,
-						"reason": "older than active fact; kept latest",
-						"fact_key": key,
-					}
-				)
+			stale.append(
+				{
+					"id": msg_id,
+					"message_hash": row.get("msg_hash"),
+					"reason": "older than active fact; kept latest",
+					"fact_key": key,
+				}
+			)
 
 	return {
 		"facts": list(active_by_key.values()),

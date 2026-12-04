@@ -63,6 +63,9 @@ def _system_prompt() -> str:
 		"Extract structured records from the supplied flood-relief messages only. "
 		"Return compact JSON only. No markdown. "
 		"Do not invent or infer facts. Preserve unknown constraints as type=other and quote their exact wording. "
+		"Return exactly one result for each supplied message and preserve its id. "
+		"Use kind=irrelevant only when the message has no relief-planning relevance; "
+		"use kind=proposal for a proposed operational action that affects the plan. "
 		"Support English and Roman Urdu. Generic glossary: kal=tomorrow, aaj=today, "
 		"band=closed, khula=open, zaroorat=need, ghanta=hour, roz=per day."
 	)
