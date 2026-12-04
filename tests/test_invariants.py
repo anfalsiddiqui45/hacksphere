@@ -289,6 +289,14 @@ def test_update_selects_new_messages_and_merges_saved_facts(tmp_path: Path):
     assert "displaced_people" in subjects
 
 
+def test_legacy_state_resets_when_plan_schema_changes(tmp_path: Path):
+    path = tmp_path / "state.json"
+    path.write_text('{"processed_hashes": ["old-hash"], "plan": {"food": {"need_kg": 8400}}}')
+    state = StateStore(path).load()
+    assert state["processed_hashes"] == []
+    assert state["plan"] == {}
+
+
 def test_bracket_headers_parse_metadata_and_hash_content_not_id():
     data_dir = Path(__file__).parent / "data"
     parsed = parse_messages_file(data_dir / "bracket_header_sample.txt")[0]

@@ -10,44 +10,45 @@ from typing import Any
 from parse import ParsedMessage
 
 
+STATE_VERSION = 2
+
+
+def _empty_state() -> dict[str, Any]:
+	return {
+		"state_version": STATE_VERSION,
+		"processed_hashes": [],
+		"facts": [],
+		"messages": {},
+		"plan": {},
+		"trace_history": [],
+		"rejected_messages": [],
+		"stale_messages": [],
+		"irrelevant_messages": [],
+		"decision_log": [],
+		"message_statuses": {},
+		"unreadable_messages": [],
+	}
+
+
 @dataclass
 class StateStore:
 	path: Path
 
 	def load(self) -> dict[str, Any]:
 		if not self.path.exists():
-			return {
-				"processed_hashes": [],
-				"facts": [],
-				"messages": {},
-				"plan": {},
-				"trace_history": [],
-				"rejected_messages": [],
-				"stale_messages": [],
-				"irrelevant_messages": [],
-				"decision_log": [],
-				"message_statuses": {},
-				"unreadable_messages": [],
-			}
+			return _empty_state()
 		try:
-			return json.loads(self.path.read_text(encoding="utf-8"))
+			data = json.loads(self.path.read_text(encoding="utf-8"))
 		except json.JSONDecodeError:
 			# Corrupt state should not crash the run; reset to safe empty state.
-			return {
-				"processed_hashes": [],
-				"facts": [],
-				"messages": {},
-				"plan": {},
-				"trace_history": [],
-				"rejected_messages": [],
-				"stale_messages": [],
-				"irrelevant_messages": [],
-				"decision_log": [],
-				"message_statuses": {},
-				"unreadable_messages": [],
-			}
+			return _empty_state()
+		if not isinstance(data, dict) or data.get("state_version") != STATE_VERSION:
+			# Old runs can contain plans produced by outdated parsing/planning rules.
+			return _empty_state()
+		return data
 
 	def save(self, data: dict[str, Any]) -> None:
+		data["state_version"] = STATE_VERSION
 		self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
