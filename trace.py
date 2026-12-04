@@ -14,6 +14,10 @@ class TokenUsage:
     total_tokens: Optional[int] = None
 
 
+def _format_tokens(value: int | None) -> str:
+    return str(value) if value is not None else "not reported"
+
+
 @dataclass
 class ModelCallRecord:
     call_no: int
@@ -92,9 +96,8 @@ class TraceLogger:
     def total_tokens_this_run(self) -> TokenUsage:
         def reported_sum(field_name: str) -> int | None:
             values = [getattr(call.usage, field_name) for call in self.calls]
-            if any(value is None for value in values):
-                return None
-            return sum(values)  # zero for a run that made no model calls
+            reported_values = [value for value in values if value is not None]
+            return sum(reported_values)  # failed calls have no reported usage and are excluded
 
         return TokenUsage(
             prompt_tokens=reported_sum("prompt_tokens"),
@@ -121,9 +124,9 @@ class TraceLogger:
             lines.append(f"output: {c.output_text}")
             lines.append(
                 "tokens: "
-                f"prompt={c.usage.prompt_tokens}, "
-                f"completion={c.usage.completion_tokens}, "
-                f"total={c.usage.total_tokens}"
+                f"prompt={_format_tokens(c.usage.prompt_tokens)}, "
+                f"completion={_format_tokens(c.usage.completion_tokens)}, "
+                f"total={_format_tokens(c.usage.total_tokens)}"
             )
             if c.error:
                 lines.append(f"error: {c.error}")
@@ -168,9 +171,9 @@ def trace_history_to_text(history: list[dict[str, Any]]) -> str:
             lines.append(f"output: {c.get('output_text')}")
             lines.append(
                 "tokens: "
-                f"prompt={usage.get('prompt_tokens')}, "
-                f"completion={usage.get('completion_tokens')}, "
-                f"total={usage.get('total_tokens')}"
+                f"prompt={usage.get('prompt_tokens') if usage.get('prompt_tokens') is not None else 'not reported'}, "
+                f"completion={usage.get('completion_tokens') if usage.get('completion_tokens') is not None else 'not reported'}, "
+                f"total={usage.get('total_tokens') if usage.get('total_tokens') is not None else 'not reported'}"
             )
             if c.get("error"):
                 lines.append(f"error: {c.get('error')}")

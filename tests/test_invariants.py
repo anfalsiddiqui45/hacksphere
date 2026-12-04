@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from parse import parse_messages_file
 from planner import build_plan
@@ -168,13 +169,65 @@ def test_update_selects_new_messages_and_merges_saved_facts(tmp_path: Path):
 
 
 def test_trace_ends_with_this_runs_token_total():
-    from trace import TraceLogger
+    from trace import TokenUsage, TraceLogger
 
     trace = TraceLogger()
     trace.add_decision(message_id="msg", rule="example", decision="kept", details="sample")
-    assert trace.to_text().rstrip().endswith(
-        "TOTAL TOKENS (this run)\ntokens: prompt=0, completion=0, total=0"
+    trace.add_model_call(
+        model_name="model", area_tag="reading", input_text="input", output_text="",
+        usage=TokenUsage(), error="call failed; retrying: 429",
     )
+    trace.add_model_call(
+        model_name="model", area_tag="reading", input_text="input", output_text="{}",
+        usage=TokenUsage(prompt_tokens=12, completion_tokens=3, total_tokens=15),
+    )
+    text = trace.to_text()
+    assert "call failed; retrying: 429" in text
+    assert "CALL #1" in text and "CALL #2" in text
+    assert "tokens: prompt=not reported, completion=not reported, total=not reported" in text
+    assert "tokens: prompt=12, completion=3, total=15" in text
+    assert trace.to_text().rstrip().endswith(
+        "TOTAL TOKENS (this run)\ntokens: prompt=12, completion=3, total=15"
+    )
+
+
+def test_groq_retry_is_traced_separately_with_reported_tokens():
+    from groq_client import GroqClient
+
+    class FakeCompletions:
+        calls = 0
+
+        def create(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("429 rate limit")
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))],
+                usage=SimpleNamespace(prompt_tokens=9, completion_tokens=2, total_tokens=11),
+            )
+
+    completions = FakeCompletions()
+    client = GroqClient.__new__(GroqClient)
+    client.settings = SimpleNamespace(
+        max_retries=1, retry_backoff_seconds=0, model_timeout_seconds=4, temperature=0,
+    )
+    client.client = SimpleNamespace(
+        with_options=lambda **kwargs: SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+    )
+    attempts = []
+    payload, usage, output = client.call_json(
+        model_name="candidate", system_prompt="system", user_prompt="user",
+        on_attempt=lambda content, token_usage, error: attempts.append((content, token_usage, error)),
+    )
+
+    assert payload == {"ok": True}
+    assert output == '{"ok":true}'
+    assert len(attempts) == 2
+    assert attempts[0][2].startswith("call failed; retrying: 429")
+    assert attempts[0][1].total_tokens is None
+    assert attempts[1][1].total_tokens == usage.total_tokens == 11
 
 
 def test_html_report_has_all_tabs_and_embedded_assets(tmp_path: Path):

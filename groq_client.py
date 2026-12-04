@@ -69,8 +69,6 @@ class GroqClient:
                 return payload, usage, content
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
-                if on_attempt and not reported:
-                    on_attempt("", TokenUsage(), str(exc))
                 err_text = str(exc).lower()
                 is_retryable = (
                     "429" in err_text
@@ -79,7 +77,11 @@ class GroqClient:
                     or "timed out" in err_text
                     or "temporar" in err_text
                 )
-                if attempt < self.settings.max_retries and is_retryable:
+                retrying = attempt < self.settings.max_retries and is_retryable
+                if on_attempt and not reported:
+                    status = "call failed; retrying" if retrying else "call failed; no retry remaining"
+                    on_attempt("", TokenUsage(), f"{status}: {exc}")
+                if retrying:
                     backoff = self.settings.retry_backoff_seconds * (2**attempt)
                     if deadline_monotonic is not None:
                         backoff = min(backoff, max(0.0, deadline_monotonic - time.monotonic()))

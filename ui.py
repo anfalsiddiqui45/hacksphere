@@ -47,9 +47,9 @@ def render_terminal_output(
 			str(call.get("call_no")),
 			str(call.get("model_name")),
 			str(call.get("area_tag")),
-			str(usage.get("prompt_tokens")),
-			str(usage.get("completion_tokens")),
-			str(usage.get("total_tokens")),
+			str(usage.get("prompt_tokens") if usage.get("prompt_tokens") is not None else "not reported"),
+			str(usage.get("completion_tokens") if usage.get("completion_tokens") is not None else "not reported"),
+			str(usage.get("total_tokens") if usage.get("total_tokens") is not None else "not reported"),
 		)
 	console.print(trace_table)
 
