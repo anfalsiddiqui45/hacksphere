@@ -1,5 +1,35 @@
-[msg-1]
-sender: demo
-channel: note
-date: 2026-12-04
-text: bootstrap smoke test message.
+[1] From: District Relief Office | Channel: email | Date: 14 Nov
+Three camps are open: Govt Girls School holds 250 people, Community Hall holds 200, and the BHU grounds hold 150. Each camp must keep a separate section for women and children, who are about 70% of those displaced. Official count so far: 96 families, about 5 people per family.
+
+[2] From: NGO Director | Channel: email | Date: 14 Nov
+The operation runs 5 days, 20 to 24 Nov. A family ration is 3 kg per day. Where two family counts disagree, plan on the higher one. Money must not move between donor funds.
+
+[3] From: Noor Welfare Trust | Channel: email | Date: 15 Nov
+We commit Rs 900,000 for food only. Rs 500,000 will be released on 20 Nov and Rs 400,000 on 24 Nov.
+
+[4] From: Finance | Channel: email | Date: 15 Nov
+Medical fund Rs 300,000, medical use only. Shelter and transport fund Rs 450,000, for those two only. Bedding kit Rs 2,500 per family. Medicine pack Rs 350 per person.
+
+[5] From: Ration supplier | Channel: WhatsApp | Date: 10 Nov
+Ration pack Rs 220 per kg.
+
+[6] From: Ration supplier | Channel: WhatsApp | Date: 16 Nov
+Salam! Ration ka naya rate Rs 260 per kg hai. Delivery free hai. Purana rate khatam.
+
+[7] From: Transport coordinator | Channel: email | Date: 15 Nov
+Fleet: two trucks carrying 1,000 kg each at Rs 18,000 per trip; one 4x4 pickup carrying 600 kg at Rs 8,000 per trip; one van with generator and cold box carrying 300 kg at Rs 10,000 per trip.
+
+[8] From: Driver | Channel: WhatsApp | Date: 16 Nov
+Bhai, Dhok Bridge ke baad wali sarak band hai, pani bohat hai. BHU grounds sirf pickup se pohanch sakte hain. Trucks bridge ke is paar tak hi jayenge.
+
+[9] From: Medical volunteer | Channel: WhatsApp | Date: 16 Nov
+Dr Sana can be at the camps only until 6 pm each day. Vaccines and insulin must stay in a cold box with power for the whole trip.
+
+[10] From: Volunteer coordinator | Channel: email | Date: 16 Nov
+24 volunteers confirmed. Nobody works more than 8 hours a day. Camps run 8 am to 8 pm in two 6-hour shifts, and each camp needs at least 4 volunteers per shift.
+
+[11] From: Village contact | Channel: WhatsApp | Date: 17 Nov
+Dhok gaon se 112 families camps mein aa chuki hain. Sarkari list mein 96 hain, lekin maine khud ginti ki hai.
+
+[12] From: TV news crew | Channel: WhatsApp | Date: 17 Nov
+Can we film inside the School camp tomorrow for a story?
