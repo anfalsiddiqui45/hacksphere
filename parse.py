@@ -49,7 +49,8 @@ def _normalize_whitespace(value: str) -> str:
 
 
 def _compute_hash(content: str) -> str:
-	normalized = _normalize_whitespace(content)
+	# Normalize only platform line endings. Whitespace and exact source wording are content.
+	normalized = content.replace("\r\n", "\n").replace("\r", "\n")
 	return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
@@ -108,15 +109,14 @@ def _extract_message(block: str, index: int) -> ParsedMessage:
 			body_lines.append(line)
 
 	text = "\n".join(body_lines).strip() or block.strip()
-	canonical = f"{sender}\n{channel}\n{date}\n{text}"
-	msg_hash = _compute_hash(canonical)
+	msg_hash = _compute_hash(block)
 	return ParsedMessage(
 		msg_id=msg_id,
 		sender=sender,
 		channel=channel,
 		date=date,
 		text=text,
-		raw=block.strip(),
+		raw=block,
 		msg_hash=msg_hash,
 	)
 

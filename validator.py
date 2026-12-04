@@ -15,16 +15,20 @@ def _to_float(value: Any, default: float = 0.0) -> float:
 	return float(m.group(0)) if m else default
 
 
-def _max_vehicle_capacity(facts: list[dict[str, Any]]) -> float:
+def _max_vehicle_capacity(facts: list[dict[str, Any]]) -> tuple[float, Any]:
 	caps = []
 	for f in facts:
 		if str(f.get("area", "")).lower() == "transport" and str(f.get("type", "")).lower() == "weight_limit":
-			caps.append(_to_float(f.get("value")))
-	return max(caps or [0.0])
+			caps.append((_to_float(f.get("value")), f.get("source_message_id")))
+	return max(caps or [(0.0, None)], key=lambda row: row[0])
 
 
 def _message_requested_quantity(msg: dict[str, Any]) -> float:
-	values = [_to_float(i.get("value")) for i in msg.get("items", []) if i.get("value") is not None]
+	values = [
+		_to_float(i.get("value")) for i in msg.get("items", [])
+		if i.get("value") is not None
+		and ("kg" in str(i.get("unit", "")).lower() or "kg" in str(i.get("raw_quote", "")).lower())
+	]
 	return max(values or [0.0])
 
 
@@ -53,7 +57,8 @@ def check_plan_constraints(plan: dict[str, Any], facts: list[dict[str, Any]]) ->
 			# Vehicle names may not encode capability, so unresolved warnings from planner remain source of truth.
 			pass
 
-	unresolved.extend(plan.get("transport", {}).get("unresolved", []))
+	for area_name in ("food", "medical", "transport"):
+		unresolved.extend(plan.get(area_name, {}).get("unresolved", []))
 
 	# Fund pools: no crossing and no overspend.
 	for pool_name, pool in plan.get("budget", {}).get("pools", {}).items():
@@ -81,7 +86,7 @@ def evaluate_new_message(
 
 	# Reject if message introduces impossible single-vehicle quantity.
 	requested_qty = _message_requested_quantity(new_message)
-	max_cap = _max_vehicle_capacity(facts)
+	max_cap, cap_source = _max_vehicle_capacity(facts)
 	if requested_qty > 0 and max_cap > 0:
 		single_vehicle_claim = any(
 			"one vehicle" in str(i.get("raw_quote", "")).lower() or "single vehicle" in str(i.get("raw_quote", "")).lower()
@@ -96,7 +101,7 @@ def evaluate_new_message(
 		if single_vehicle_claim and requested_qty > max_cap:
 			reason = (
 				f"REJECTED msg #{msg_id}: requested {requested_qty:g} in one vehicle; "
-				f"max vehicle capacity {max_cap:g}; plan unchanged."
+				f"max vehicle capacity {max_cap:g} kg (source msg #{cap_source}); plan unchanged."
 			)
 			return {
 				"accepted": False,
@@ -125,6 +130,21 @@ def evaluate_new_message(
 		reason = (
 			f"REJECTED msg #{msg_id}: hard constraint violation after applying message: "
 			+ "; ".join(checks["violations"])
+			+ ". Plan unchanged."
+		)
+		return {
+			"accepted": False,
+			"reason": reason,
+			"final_plan": previous_plan,
+			"checks": checks,
+		}
+
+	previous_checks = check_plan_constraints(previous_plan, facts)
+	new_unresolved = sorted(set(checks["unresolved"]) - set(previous_checks["unresolved"]))
+	if new_unresolved:
+		reason = (
+			f"REJECTED msg #{msg_id}: introduces unresolved rule conflict: "
+			+ "; ".join(new_unresolved)
 			+ ". Plan unchanged."
 		)
 		return {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, Callable
 
 from groq import Groq
 
@@ -30,12 +30,22 @@ class GroqClient:
         system_prompt: str,
         user_prompt: str,
         max_output_tokens: int = 1200,
+        on_attempt: Callable[[str, TokenUsage, str | None], None] | None = None,
+        deadline_monotonic: float | None = None,
     ) -> tuple[dict[str, Any], TokenUsage, str]:
         last_error: Exception | None = None
 
         for attempt in range(self.settings.max_retries + 1):
+            reported = False
             try:
-                response = self.client.chat.completions.create(
+                remaining = (
+                    deadline_monotonic - time.monotonic()
+                    if deadline_monotonic is not None else self.settings.model_timeout_seconds
+                )
+                if remaining <= 0:
+                    raise ModelCallError("run time budget exhausted before model call")
+                call_client = self.client.with_options(timeout=min(self.settings.model_timeout_seconds, remaining))
+                response = call_client.chat.completions.create(
                     model=model_name,
                     temperature=self.settings.temperature,
                     response_format={"type": "json_object"},
@@ -47,15 +57,20 @@ class GroqClient:
                 )
 
                 content = response.choices[0].message.content or "{}"
-                payload = json.loads(content)
                 usage = TokenUsage(
                     prompt_tokens=getattr(response.usage, "prompt_tokens", None),
                     completion_tokens=getattr(response.usage, "completion_tokens", None),
                     total_tokens=getattr(response.usage, "total_tokens", None),
                 )
+                if on_attempt:
+                    on_attempt(content, usage, None)
+                reported = True
+                payload = json.loads(content)
                 return payload, usage, content
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
+                if on_attempt and not reported:
+                    on_attempt("", TokenUsage(), str(exc))
                 err_text = str(exc).lower()
                 is_retryable = (
                     "429" in err_text
@@ -66,6 +81,8 @@ class GroqClient:
                 )
                 if attempt < self.settings.max_retries and is_retryable:
                     backoff = self.settings.retry_backoff_seconds * (2**attempt)
+                    if deadline_monotonic is not None:
+                        backoff = min(backoff, max(0.0, deadline_monotonic - time.monotonic()))
                     time.sleep(backoff)
                     continue
                 break

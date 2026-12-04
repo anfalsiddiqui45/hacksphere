@@ -24,6 +24,7 @@ FACT area=transport type=requirement subject=Van_Cold op=needs value=generator u
 FACT area=transport type=road_closure subject=BridgeRoad op=close value=closed unit=text scope=blocked_zone raw=bridge road band hai
 FACT area=medical type=count subject=vaccine op=set value=250 unit=unit scope=medical_camp raw=vaccine stock 250
 FACT area=medical type=price subject=vaccine op=set value=45 unit=currency/unit scope=medical_camp raw=price 45 each
+FACT area=medical type=rate subject=vaccine op=set value=0.1 unit=kg/dose scope=medical_camp raw=each vaccine dose weighs 0.1 kg
 FACT area=medical type=time_window subject=doctor op=window value=09:00-14:00 unit=hours scope=all raw=doctor available 9 to 2
 ---
 id: M3

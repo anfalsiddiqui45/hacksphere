@@ -1,0 +1,5 @@
+id: RU-1
+sender: field.team
+channel: whatsapp
+date: 2026-12-01
+text: Kal se 120 khandanon ke liye har shakhs ko rozana 0.5 kg atta chahiye. Dawaon ke liye thandi jagah zaroori hai aur doctor subah 9 se dopahar 1 tak mojood hoga.

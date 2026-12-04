@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from config import Settings
 from groq_client import GroqClient, ModelCallError
 from parse import ParsedMessage
-from trace import TokenUsage, TraceLogger
+from trace import TraceLogger
 
 
 KNOWN_TYPES = {
@@ -18,6 +18,7 @@ KNOWN_TYPES = {
 	"count",
 	"rate",
 	"price",
+	"ratio",
 	"rule_ratio",
 	"duration",
 	"weight_limit",
@@ -59,10 +60,11 @@ class BatchExtraction(BaseModel):
 
 def _system_prompt() -> str:
 	return (
-		"You extract structured records from flood-relief messages. "
+		"Extract structured records from the supplied flood-relief messages only. "
 		"Return compact JSON only. No markdown. "
-		"Do not invent data; preserve unknown constraints as type=other with raw_quote. "
-		"Support English and Roman Urdu."
+		"Do not invent or infer facts. Preserve unknown constraints as type=other and quote their exact wording. "
+		"Support English and Roman Urdu. Generic glossary: kal=tomorrow, aaj=today, "
+		"band=closed, khula=open, zaroorat=need, ghanta=hour, roz=per day."
 	)
 
 
@@ -73,7 +75,7 @@ def _build_batch_prompt(messages: list[ParsedMessage]) -> str:
 			"sender": m.sender,
 			"channel": m.channel,
 			"date": m.date,
-			"text": m.text,
+			"raw_message": m.raw,
 		}
 		for m in messages
 	]
@@ -87,7 +89,7 @@ def _build_batch_prompt(messages: list[ParsedMessage]) -> str:
 				"items": [
 					{
 						"area": "shelter|food|transport|medical|budget|shifts|other",
-						"type": "capacity|count|rate|price|rule_ratio|duration|weight_limit|road_closure|vehicle_restriction|time_window|fund_pool|max_hours|min_staffing|requirement|deadline|other",
+						"type": "capacity|count|rate|price|ratio|duration|weight_limit|road_closure|vehicle_restriction|time_window|fund_pool|max_hours|min_staffing|requirement|deadline|other",
 						"subject": "string",
 						"op": "set|add|remove|increase|decrease|restrict|allow|close|open|window|needs|unknown",
 						"value": "number or string or null",
@@ -129,53 +131,46 @@ def _try_call_and_validate(
 	prompt: str,
 	max_output_tokens: int,
 	allow_one_validation_retry: bool = True,
-) -> tuple[BatchExtraction | None, str | None]:
+    deadline_monotonic: float | None = None,
+) -> tuple[BatchExtraction | None, str | None, bool]:
 	validation_attempts = 2 if allow_one_validation_retry else 1
 	last_error: str | None = None
+	validation_failed = False
 
 	for _ in range(validation_attempts):
 		try:
-			payload, usage, raw_output = client.call_json(
+			payload, _, _ = client.call_json(
 				model_name=model_name,
 				system_prompt=_system_prompt(),
 				user_prompt=prompt,
 				max_output_tokens=max_output_tokens,
+				deadline_monotonic=deadline_monotonic,
+				on_attempt=lambda output, tokens, error: tracer.add_model_call(
+					model_name=model_name,
+					area_tag="reading",
+					input_text=prompt,
+					output_text=output,
+					usage=tokens,
+					error=error,
+				),
 			)
 			try:
 				extracted = BatchExtraction.model_validate(payload)
 				extracted = _normalize_types(extracted)
-				tracer.add_model_call(
-					model_name=model_name,
-					area_tag="reading",
-					input_text=prompt,
-					output_text=raw_output,
-					usage=usage,
-				)
-				return extracted, None
+				return extracted, None, False
 			except ValidationError as ve:
-				tracer.add_model_call(
-					model_name=model_name,
-					area_tag="reading",
-					input_text=prompt,
-					output_text=raw_output,
-					usage=usage,
-					error=f"validation_error: {ve}",
-				)
+				validation_failed = True
+				if tracer.calls:
+					tracer.calls[-1].error = f"validation_error: {ve}"
 				last_error = str(ve)
 				continue
 		except ModelCallError as exc:
-			tracer.add_model_call(
-				model_name=model_name,
-				area_tag="reading",
-				input_text=prompt,
-				output_text="",
-				usage=TokenUsage(prompt_tokens=None, completion_tokens=None, total_tokens=None),
-				error=str(exc),
-			)
 			last_error = str(exc)
+			if tracer.calls and tracer.calls[-1].model_name == model_name and tracer.calls[-1].error is None:
+				tracer.calls[-1].error = str(exc)
 			break
 
-	return None, last_error
+	return None, last_error, validation_failed
 
 
 def extract_messages_with_fallback(
@@ -183,6 +178,7 @@ def extract_messages_with_fallback(
 	messages: list[ParsedMessage],
 	settings: Settings,
 	tracer: TraceLogger,
+	deadline_monotonic: float | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 	"""Return (extracted, unreadable)."""
 	if not messages:
@@ -208,24 +204,27 @@ def extract_messages_with_fallback(
 
 	# Rule: first run reads all new messages in one batch; updates call this per single message.
 	prompt = _build_batch_prompt(messages)
-	extracted, err_primary = _try_call_and_validate(
+	extracted, err_primary, primary_validation_failed = _try_call_and_validate(
 		client=client,
 		tracer=tracer,
 		model_name=settings.primary_model,
 		prompt=prompt,
 		max_output_tokens=settings.model_max_output_tokens,
 		allow_one_validation_retry=True,
+		deadline_monotonic=deadline_monotonic,
 	)
-	if extracted is None:
-		extracted, err_fallback = _try_call_and_validate(
+	err_fallback = "not attempted; primary failed before schema validation"
+	if extracted is None and primary_validation_failed:
+		extracted, err_fallback, _ = _try_call_and_validate(
 			client=client,
 			tracer=tracer,
 			model_name=settings.fallback_model,
 			prompt=prompt,
 			max_output_tokens=settings.model_max_output_tokens,
 			allow_one_validation_retry=True,
+			deadline_monotonic=deadline_monotonic,
 		)
-		if extracted is None:
+	if extracted is None:
 			for msg in messages:
 				unreadable.append(
 					{

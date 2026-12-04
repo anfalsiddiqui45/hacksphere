@@ -7,6 +7,8 @@ from planner import build_plan
 from resolver import resolve_records
 from router import impacted_areas
 from validator import evaluate_new_message
+from state import StateStore, mark_messages_processed, select_unprocessed_messages
+from report import write_report
 
 
 def _load_rows_from_messages(file_path: Path) -> list[dict]:
@@ -83,6 +85,9 @@ def test_transport_and_cold_chain_invariants():
         assert row["trips"] >= 0
         assert row["capacity"] > 0
         assert row["kg"] <= row["capacity"] * max(1, row["trips"])
+    cold_assignments = [row for row in assignments if row["cold_chain"]]
+    assert cold_assignments
+    assert all(row["generator"] for row in cold_assignments)
 
 
 def test_doctor_hours_present_in_shifts():
@@ -131,3 +136,55 @@ def test_new_constraint_types_do_not_crash():
 
     assert isinstance(plan, dict)
     assert "budget" in plan
+
+
+def test_update_selects_new_messages_and_merges_saved_facts(tmp_path: Path):
+    data_dir = Path(__file__).parent / "data"
+    initial_messages = parse_messages_file(data_dir / "sample_pack.txt")
+    updated_messages = parse_messages_file(data_dir / "sample_plus_change.txt")
+    state_store = StateStore(tmp_path / "state.json")
+    state = state_store.load()
+    base_rows = _load_rows_from_messages(data_dir / "sample_pack.txt")
+    state["facts"] = [item for row in base_rows for item in row["items"]]
+    mark_messages_processed(state, initial_messages)
+    state_store.save(state)
+
+    loaded = state_store.load()
+    new_messages = select_unprocessed_messages(
+        updated_messages, set(loaded.get("processed_hashes", []))
+    )
+    assert [message.msg_id for message in new_messages] == ["M4"]
+
+    update_rows = _load_rows_from_messages(data_dir / "change_message.txt")
+    loaded["facts"].extend(item for row in update_rows for item in row["items"])
+    mark_messages_processed(loaded, new_messages)
+    state_store.save(loaded)
+
+    merged = state_store.load()
+    subjects = {fact["subject"] for fact in merged["facts"]}
+    assert "Camp_A" in subjects
+    assert "families" in subjects
+    assert "displaced_people" in subjects
+
+
+def test_trace_ends_with_this_runs_token_total():
+    from trace import TraceLogger
+
+    trace = TraceLogger()
+    trace.add_decision(message_id="msg", rule="example", decision="kept", details="sample")
+    assert trace.to_text().rstrip().endswith(
+        "TOTAL TOKENS (this run)\ntokens: prompt=0, completion=0, total=0"
+    )
+
+
+def test_html_report_has_all_tabs_and_embedded_assets(tmp_path: Path):
+    report_path = tmp_path / "report.html"
+    write_report(
+        path=str(report_path), plan={}, trace_dict={"calls": [], "totals": {}},
+        rejected=[], stale=[], irrelevant=[], decisions=[],
+    )
+    report = report_path.read_text(encoding="utf-8")
+    for tab in ["Overview", "Shelter", "Food", "Transport", "Medical", "Budget", "Shifts", "Trace", "Messages", "Decisions"]:
+        assert f'data-target="tab-{tab.lower()}"' in report
+    assert "<script>" in report and "<style>" in report
+    assert "https://" not in report

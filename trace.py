@@ -90,24 +90,16 @@ class TraceLogger:
         )
 
     def total_tokens_this_run(self) -> TokenUsage:
-        prompt_sum = 0
-        completion_sum = 0
-        total_sum = 0
-
-        for call in self.calls:
-            if call.usage.prompt_tokens is not None:
-                prompt_sum += call.usage.prompt_tokens
-
-            if call.usage.completion_tokens is not None:
-                completion_sum += call.usage.completion_tokens
-
-            if call.usage.total_tokens is not None:
-                total_sum += call.usage.total_tokens
+        def reported_sum(field_name: str) -> int | None:
+            values = [getattr(call.usage, field_name) for call in self.calls]
+            if any(value is None for value in values):
+                return None
+            return sum(values)  # zero for a run that made no model calls
 
         return TokenUsage(
-            prompt_tokens=prompt_sum,
-            completion_tokens=completion_sum,
-            total_tokens=total_sum,
+            prompt_tokens=reported_sum("prompt_tokens"),
+            completion_tokens=reported_sum("completion_tokens"),
+            total_tokens=reported_sum("total_tokens"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,14 +130,6 @@ class TraceLogger:
             lines.append("-")
 
         totals = self.total_tokens_this_run()
-        lines.append("TOTAL TOKENS (this run)")
-        lines.append(
-            "tokens: "
-            f"prompt={totals.prompt_tokens}, "
-            f"completion={totals.completion_tokens}, "
-            f"total={totals.total_tokens}"
-        )
-
         lines.append("")
         lines.append("=== DECISION LOG ===")
         for d in self.decisions:
@@ -155,6 +139,14 @@ class TraceLogger:
             lines.append(f"decision: {d.decision}")
             lines.append(f"details: {d.details}")
             lines.append("-")
+
+        lines.append("TOTAL TOKENS (this run)")
+        lines.append(
+            "tokens: "
+            f"prompt={totals.prompt_tokens}, "
+            f"completion={totals.completion_tokens}, "
+            f"total={totals.total_tokens}"
+        )
 
         return "\n".join(lines) + "\n"
 
@@ -185,14 +177,6 @@ def trace_history_to_text(history: list[dict[str, Any]]) -> str:
             lines.append("-")
 
         totals = run.get("totals", {})
-        lines.append("TOTAL TOKENS (this run)")
-        lines.append(
-            "tokens: "
-            f"prompt={totals.get('prompt_tokens')}, "
-            f"completion={totals.get('completion_tokens')}, "
-            f"total={totals.get('total_tokens')}"
-        )
-
         lines.append("")
         lines.append("=== DECISION LOG ===")
         for d in run.get("decisions", []):
@@ -202,6 +186,13 @@ def trace_history_to_text(history: list[dict[str, Any]]) -> str:
             lines.append(f"decision: {d.get('decision')}")
             lines.append(f"details: {d.get('details')}")
             lines.append("-")
+        lines.append("TOTAL TOKENS (this run)")
+        lines.append(
+            "tokens: "
+            f"prompt={totals.get('prompt_tokens')}, "
+            f"completion={totals.get('completion_tokens')}, "
+            f"total={totals.get('total_tokens')}"
+        )
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

@@ -33,7 +33,7 @@ Setup:
 messages.txt
 -> parse.py
   - tolerant split/extract of id/sender/channel/date/text
-  - stable content hash per message
+  - exact-source content hash per message (line-ending normalized only)
 -> state.py
   - load state.json
   - select only unprocessed hashes
@@ -43,7 +43,7 @@ messages.txt
   - pydantic schema validation
   - retry once on validation failure
   - fallback model if primary still invalid
-  - unreadable if both fail (no crash)
+  - unreadable messages remain retryable; missing API keys are reported without a crash
 -> resolver.py
   - stale supersession by latest date
   - count conflict resolution with explicit-higher rule or default-higher
@@ -52,7 +52,7 @@ messages.txt
   - changed fact keys -> impacted areas + dependents
 -> planner.py (pure Python)
   - shelter/food/transport/medical/budget/shifts
-  - generic constraints as data
+  - known constraints as data; unknown constraint text is preserved and surfaced for review
 -> validator.py (pure Python)
   - hard checks, proposal rejection, unresolved conflict surfacing
 -> trace.py
@@ -65,12 +65,12 @@ messages.txt
 
 ## Model Policy and Why
 Primary model:
-- llama-3.1-8b-instant
-- used because fast/cheap for extraction-only reading
+- llama-3.3-70b-versatile
+- used for extraction-only reading, configurable through the environment
 
 Fallback model:
-- llama-3.3-70b-versatile
-- used only when primary output fails pydantic validation after one retry
+- llama-3.1-8b-instant
+- used only after the primary model fails schema validation twice
 
 Why this split:
 - keeps normal runs fast
@@ -96,13 +96,14 @@ Every model call records:
 No token estimation is used.
 
 ## Update Flow
-Run the same command again:
+Run the same command again after appending messages or using a file with new messages:
 - parser computes hashes
 - already processed hashes are skipped
 - only new message hashes are read
 - update mode executes one reader call per new message
 - router recomputes only affected areas and dependents
 - validator can reject a bad message and keep previous valid plan
+- unreadable messages are not marked processed, so a later run can retry them
 
 ## Rejection Rule and Priority Rule
 If a new message would break constraints, it is rejected and the previous valid plan remains unchanged.
@@ -132,6 +133,8 @@ Restricted fund pools are never crossed.
 - trace.txt: full trace + decisions
 - report.html: human-readable report
 
+`report.html` is self-contained, has tabs for the plan areas, trace, messages, and decisions, and opens automatically when a desktop browser is available. `model_test.py` compares candidate models against `tests/data/roman_urdu_sample.txt` and prints JSON validity, extracted records, and Groq-reported tokens.
+
 ## Testing
 Tests use files under tests/data, not inline pack literals in app logic.
 
@@ -143,6 +146,7 @@ The tests assert invariants, not fixed pack numbers:
 - budget pools remain separated and non-negative spend entries exist
 - transport assignments respect trip capacity math
 - doctor windows appear in shifts
+- cold-chain cargo uses a generator vehicle when weight is explicitly available
 - wrong message is rejected with a specific max-capacity rule
 - unseen/new constraint types do not crash planning
 
@@ -151,3 +155,4 @@ The tests assert invariants, not fixed pack numbers:
 - 429/rate-limit and timeout errors are retried
 - unreadable messages are surfaced, never silently dropped
 - model failure never crashes the run
+- token counts remain unknown if the model response does not report usage
