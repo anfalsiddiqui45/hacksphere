@@ -16,8 +16,9 @@ class Settings:
     """Runtime configuration with safe defaults for hackathon demo use."""
 
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
-    primary_model: str = os.getenv("PRIMARY_MODEL", "llama-3.3-70b-versatile")
-    fallback_model: str = os.getenv("FALLBACK_MODEL", "llama-3.1-8b-instant")
+    primary_model: str = os.getenv("PRIMARY_MODEL", "openai/gpt-oss-20b")
+    fallback_model: str = os.getenv("FALLBACK_MODEL", "openai/gpt-oss-120b")
+    reasoning_effort: str = os.getenv("MODEL_REASONING_EFFORT", "low")
     temperature: float = float(os.getenv("MODEL_TEMPERATURE", "0"))
     model_timeout_seconds: float = float(os.getenv("MODEL_TIMEOUT_SECONDS", "25"))
     first_run_timeout_seconds: float = float(os.getenv("FIRST_RUN_TIMEOUT_SECONDS", "110"))

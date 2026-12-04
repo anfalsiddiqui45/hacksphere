@@ -147,8 +147,11 @@ def main(argv: list[str]) -> int:
         facts = candidate_facts
         stale.extend(resolved["stale"])
         irrelevant.extend(resolved["irrelevant"])
-        decision_log.extend(resolved["decisions"])
+        decision_log.extend(d for d in resolved["decisions"] if d.get("rule") != "irrelevant_filter")
+        active_source_ids = {str(f.get("source_message_id")) for f in facts if f.get("source_message_id") is not None}
         for d in resolved["decisions"]:
+            if d.get("rule") == "irrelevant_filter":
+                continue
             tracer.add_decision(
                 message_id=d.get("message_id"),
                 rule=d.get("rule", "resolver"),
@@ -158,15 +161,12 @@ def main(argv: list[str]) -> int:
         stale_by_id: dict[str, list[dict]] = {}
         for stale_row in resolved["stale"]:
             stale_by_id.setdefault(str(stale_row.get("id")), []).append(stale_row)
-            if stale_row.get("message_hash"):
+            if stale_row.get("message_hash") and str(stale_row.get("id")) not in active_source_ids:
                 _set_message_status(
                     message_statuses, message_hash=stale_row.get("message_hash"),
                     message_id=stale_row.get("id"), status="stale", reason=stale_row.get("reason", ""),
                 )
-            decision_log.append({"message_id": stale_row.get("id"), "rule": "fact_supersession", "decision": "stale", "details": stale_row.get("reason", "")})
-            tracer.add_decision(message_id=stale_row.get("id"), rule="fact_supersession", decision="stale", details=stale_row.get("reason", ""))
         irrelevant_by_id = {str(row.get("id")): row for row in resolved["irrelevant"]}
-        active_source_ids = {str(f.get("source_message_id")) for f in facts if f.get("source_message_id") is not None}
         for row in extracted_rows:
             message_id = str(row.get("id"))
             if message_id in irrelevant_by_id:
@@ -207,10 +207,12 @@ def main(argv: list[str]) -> int:
                 stale.extend(resolved["stale"])
                 irrelevant.extend(resolved["irrelevant"])
                 decision_log.extend(resolved["decisions"])
+                active_source_ids = {str(f.get("source_message_id")) for f in facts if f.get("source_message_id") is not None}
                 for stale_row in [*resolved["stale"], *resolved["irrelevant"]]:
-                    _set_message_status(message_statuses, message_hash=stale_row.get("message_hash"), message_id=stale_row.get("id"), status="stale", reason=stale_row.get("reason", ""))
-                    decision_log.append({"message_id": stale_row.get("id"), "rule": "fact_supersession", "decision": "stale", "details": stale_row.get("reason", "")})
-                    tracer.add_decision(message_id=stale_row.get("id"), rule="fact_supersession", decision="stale", details=stale_row.get("reason", ""))
+                    if stale_row.get("message_hash") and str(stale_row.get("id")) not in active_source_ids:
+                        _set_message_status(message_statuses, message_hash=stale_row.get("message_hash"), message_id=stale_row.get("id"), status="stale", reason=stale_row.get("reason", ""))
+                        decision_log.append({"message_id": stale_row.get("id"), "rule": "fact_supersession", "decision": "stale", "details": stale_row.get("reason", "")})
+                        tracer.add_decision(message_id=stale_row.get("id"), rule="fact_supersession", decision="stale", details=stale_row.get("reason", ""))
                 current_stale = [item for item in resolved["stale"] if str(item.get("id")) == str(row.get("id"))]
                 current_active = any(str(f.get("source_message_id")) == str(row.get("id")) for f in facts)
                 if current_stale and not current_active:

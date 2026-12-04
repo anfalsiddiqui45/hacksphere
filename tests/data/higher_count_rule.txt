@@ -1,0 +1,19 @@
+id: 1
+sender: local
+channel: note
+date: 2026-11-14
+text: Official count.
+FACT area=food type=count subject=families op=set value=96 unit=family scope=all raw=official family count
+---
+id: 2
+sender: coordinator
+channel: email
+date: 2026-11-14
+text: Where two family counts disagree, plan on the higher one.
+---
+id: 11
+sender: village
+channel: note
+date: 2026-11-17
+text: Updated count.
+FACT area=food type=count subject=families op=set value=112 unit=family scope=all raw=updated family count

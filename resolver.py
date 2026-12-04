@@ -34,12 +34,13 @@ def fact_key(item: dict[str, Any]) -> str:
 	type_name = str(item.get("type", "")).lower()
 	if area == "food" and type_name in {"rate", "price"}:
 		type_name = "food_rate"
+	scope = "" if type_name == "count" else str(item.get("scope", ""))
 	return "|".join(
 		[
 			area,
 			type_name,
 			str(item.get("subject", "")),
-			str(item.get("scope", "")),
+		scope,
 		]
 	)
 

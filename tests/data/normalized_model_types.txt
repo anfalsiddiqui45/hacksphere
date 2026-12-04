@@ -1,0 +1,9 @@
+id: N1
+sender: test
+channel: file
+date: 2026-11-01
+text: Facts for normalization regression coverage.
+FACT area=budget type=budget subject=food_commitment op=set value=900000 unit=Rs scope=food_only raw=food fund commitment
+FACT area=budget type=budget subject=food_release_1 op=set value=500000 unit=Rs scope=20_Nov raw=food release on 20 Nov
+FACT area=transport type=vehicle subject=pickup op=add value=600 unit=kg scope=per_trip raw=pickup carrying 600 kg at Rs 8000 per trip
+FACT area=shelter type=requirement subject=women_children_section op=set value=70% unit=of_displaced scope=each_camp raw=women and children section 70%

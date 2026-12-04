@@ -35,6 +35,27 @@ def _find_facts(
 	return rows
 
 
+def _hours_in_window(raw_quote: str) -> float:
+	match = re.search(
+		r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:to|-)\s*"
+		r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)",
+		raw_quote,
+		re.IGNORECASE,
+	)
+	if not match:
+		return 0.0
+
+	def minutes(hour: str, minute: str | None, meridiem: str) -> int:
+		value = int(hour) % 12
+		if meridiem.lower() == "pm":
+			value += 12
+		return value * 60 + int(minute or 0)
+
+	start = minutes(match.group(1), match.group(2), match.group(3))
+	end = minutes(match.group(4), match.group(5), match.group(6))
+	return ((end - start) % (24 * 60)) / 60
+
+
 def _extract_pool_amounts(facts: list[dict[str, Any]]) -> dict[str, float]:
 	pools = {"food": 0.0, "medical": 0.0, "shelter_transport": 0.0}
 	for f in facts:
@@ -64,6 +85,19 @@ def plan_shelter(facts: list[dict[str, Any]]) -> dict[str, Any]:
 		and any(tok in str(f.get("subject", "")).lower() for tok in ["people", "person", "population", "displaced"])
 	]
 	total_people = max([_to_float(f.get("value")) for f in population_facts] or [0.0])
+	family_counts = [
+		_to_float(f.get("value")) for f in facts
+		if str(f.get("type", "")).lower() == "count" and "famil" in str(f.get("subject", "")).lower()
+	]
+	if total_people == 0:
+		family_count = max(
+			family_counts or [0.0]
+		)
+		people_per_family = max(
+			[_to_float(f.get("value")) for f in facts if str(f.get("type", "")).lower() in {"ratio", "rule_ratio"} and "people" in str(f.get("subject", "")).lower() and "family" in str(f.get("subject", "")).lower()]
+			or [0.0]
+		)
+		total_people = family_count * people_per_family
 
 	ratio_facts = [f for f in facts if str(f.get("area", "")).lower() == "shelter" and str(f.get("type", "")).lower() in {"ratio", "rule_ratio"}]
 	wc_ratio = 0.0
@@ -104,6 +138,7 @@ def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
 	family_count = 0.0
 	people_per_family = 0.0
 	ration_kg_per_person_day = 0.0
+	ration_kg_per_family_day = 0.0
 	rate_per_kg = 0.0
 
 	for f in facts:
@@ -116,12 +151,19 @@ def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
 		if t in {"ratio", "rule_ratio", "rate"} and "people" in subject and "family" in subject:
 			people_per_family = val or people_per_family
 		if area == "food" and t in {"rate", "requirement"} and ("kg" in str(f.get("unit", "")).lower() or "ration" in subject):
-			ration_kg_per_person_day = val or ration_kg_per_person_day
+			if "family" in subject or "family" in str(f.get("unit", "")).lower():
+				ration_kg_per_family_day = val or ration_kg_per_family_day
+			else:
+				ration_kg_per_person_day = val or ration_kg_per_person_day
 		if area == "food" and t in {"price", "rate"}:
 			rate_per_kg = val
 
 	total_people = family_count * people_per_family
-	need_kg = total_people * ration_kg_per_person_day * days
+	need_kg = (
+		family_count * ration_kg_per_family_day * days
+		if ration_kg_per_family_day
+		else total_people * ration_kg_per_person_day * days
+	)
 	cost = need_kg * rate_per_kg
 
 	return {
@@ -129,6 +171,7 @@ def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
 		"families": int(family_count),
 		"people_per_family": people_per_family,
 		"ration_kg_per_person_day": ration_kg_per_person_day,
+		"ration_kg_per_family_day": ration_kg_per_family_day,
 		"need_kg": need_kg,
 		"rate_per_kg": rate_per_kg,
 		"cost": cost,
@@ -137,7 +180,7 @@ def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
 			label for missing, label in [
 				(not family_count, "family count"),
 				(not people_per_family, "people per family ratio"),
-				(not ration_kg_per_person_day, "ration kg per person per day"),
+				(not ration_kg_per_person_day and not ration_kg_per_family_day, "ration kg per person or family per day"),
 				(not rate_per_kg, "food price rate"),
 			] if missing
 		],
@@ -189,6 +232,12 @@ def plan_medical(facts: list[dict[str, Any]], days: int = 5) -> dict[str, Any]:
 		doctor_windows.append({"subject": w.get("subject"), "window": w.get("value")})
 	if not doctor_windows:
 		unresolved.append("doctor availability window missing")
+	cold_chain_demand = [
+		f for f in _find_facts(facts, area="medical", type_name="requirement")
+		if any(token in str(f.get("raw_quote", "")).lower() for token in ["cold", "vaccine", "insulin", "refrigerat"])
+	]
+	if cold_chain_demand and not count_facts:
+		unresolved.append("cold-chain medicine is required but its quantity is missing")
 
 	return {
 		"days": days,
@@ -200,7 +249,10 @@ def plan_medical(facts: list[dict[str, Any]], days: int = 5) -> dict[str, Any]:
 	}
 
 
-def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medical_plan: dict[str, Any]) -> dict[str, Any]:
+def plan_transport(
+	facts: list[dict[str, Any]], food_plan: dict[str, Any], medical_plan: dict[str, Any],
+	shelter_plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
 	vehicles: dict[str, dict[str, Any]] = {}
 	closures = set()
 	restrictions: dict[str, str] = {}
@@ -214,6 +266,12 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 		if t == "weight_limit":
 			vehicles.setdefault(subject, {"name": subject, "capacity": 0.0, "trip_cost": 0.0, "generator": False})
 			vehicles[subject]["capacity"] = max(vehicles[subject]["capacity"], _to_float(f.get("value")))
+			raw_quote = str(f.get("raw_quote", ""))
+			trip_price = re.search(r"(?:Rs\.?|INR)\s*([\d,]+)\s*(?:per\s*trip|/\s*trip)", raw_quote, re.IGNORECASE)
+			if trip_price:
+				vehicles[subject]["trip_cost"] = _to_float(trip_price.group(1))
+			if any(token in raw_quote.lower() for token in ["generator", "cold box", "coldbox"]):
+				vehicles[subject]["generator"] = True
 		elif t in {"price", "rate"}:
 			vehicles.setdefault(subject, {"name": subject, "capacity": 0.0, "trip_cost": 0.0, "generator": False})
 			vehicles[subject]["trip_cost"] = max(vehicles[subject]["trip_cost"], _to_float(f.get("value")))
@@ -221,16 +279,25 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 			scope = str(f.get("scope") or f.get("subject") or "").lower()
 			closures.add(scope)
 		elif t == "vehicle_restriction":
-			scope = str(f.get("scope") or "").lower()
-			restrictions[scope] = str(f.get("value") or subject)
+			destination = str(f.get("value") or f.get("scope") or "").strip().lower()
+			if destination:
+				restrictions[destination] = subject
 		elif t == "requirement":
 			if "generator" in str(f.get("value", "")).lower() or "generator" in str(f.get("raw_quote", "")).lower():
 				vehicles.setdefault(subject, {"name": subject, "capacity": 0.0, "trip_cost": 0.0, "generator": False})
 				vehicles[subject]["generator"] = True
 
-	cargo = [
-		{"name": "food", "kg": _to_float(food_plan.get("need_kg")), "cold_chain": False, "destination": "all_camps"},
-	]
+	cargo = []
+	camps = (shelter_plan or {}).get("camps", [])
+	allocated_total = sum(_to_float(camp.get("allocated")) for camp in camps)
+	if camps and allocated_total > 0:
+		for camp in camps:
+			share = _to_float(camp.get("allocated")) / allocated_total
+			kg = _to_float(food_plan.get("need_kg")) * share
+			if kg > 0:
+				cargo.append({"name": "food", "kg": kg, "cold_chain": False, "destination": str(camp.get("camp", "camp"))})
+	else:
+		cargo.append({"name": "food", "kg": _to_float(food_plan.get("need_kg")), "cold_chain": False, "destination": "all_camps"})
 	for item in medical_plan.get("items", []):
 		kg = item.get("transport_kg")
 		if kg is None:
@@ -250,7 +317,7 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 	total_cost = 0.0
 	if not vlist:
 		unresolved.append("UNRESOLVED: no transport vehicle capacity provided")
-	if closures:
+	if closures and not restrictions:
 		unresolved.append(
 			"UNRESOLVED: closed road(s) " + ", ".join(sorted(closures))
 			+ " cannot be route-checked because route-to-destination facts are missing"
@@ -268,8 +335,8 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 			if load["cold_chain"] and not v.get("generator"):
 				continue
 			destination = str(load.get("destination", "")).lower()
-			allowed = next((value for scope, value in restrictions.items() if scope == "all" or scope in destination), None)
-			if allowed and str(v.get("name", "")).lower() not in allowed.lower():
+			allowed = next((value for scope, value in restrictions.items() if scope == "all" or scope in destination or destination in scope), None)
+			if allowed and str(allowed).lower() not in str(v.get("name", "")).lower():
 				continue
 			if v.get("capacity", 0.0) <= 0:
 				continue
@@ -297,6 +364,8 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 				"generator": bool(chosen.get("generator")),
 				"trip_cost": trip_cost,
 				"cost": line_cost,
+				"destination": load["destination"],
+				"route_constraints_considered": sorted(closures),
 			}
 		)
 
@@ -306,6 +375,7 @@ def plan_transport(facts: list[dict[str, Any]], food_plan: dict[str, Any], medic
 		"vehicle_restrictions": restrictions,
 		"cost": total_cost,
 		"fund_pool": "shelter_transport",
+		"route_constraints_considered": sorted(closures),
 		"unresolved": unresolved,
 	}
 
@@ -327,7 +397,15 @@ def plan_budget(
 	# Shelter direct spending can be added from shelter price/rate constraints.
 	for f in _find_facts(facts, area="shelter"):
 		if str(f.get("type", "")).lower() in {"price", "rate"}:
-			spend["shelter_transport"] += _to_float(f.get("value"))
+			amount = _to_float(f.get("value"))
+			unit = str(f.get("unit", "")).lower()
+			if "family" in unit or "family" in str(f.get("subject", "")).lower():
+				families = max(
+					[_to_float(row.get("value")) for row in facts if str(row.get("type", "")).lower() == "count" and "famil" in str(row.get("subject", "")).lower()]
+					or [0.0]
+				)
+				amount *= families
+			spend["shelter_transport"] += amount
 
 	budget = {}
 	for pool, amount in pools.items():
@@ -341,6 +419,10 @@ def plan_budget(
 
 	return {
 		"pools": budget,
+		"release_schedule": [
+			{"fund": f.get("scope"), "release": f.get("subject"), "amount": _to_float(f.get("value")), "source_message_id": f.get("source_message_id")}
+			for f in facts if str(f.get("type", "")).lower() == "fund_release"
+		],
 		"priority_rule": (
 			"life-saving medical first, then food, then shelter/bedding, then comfort; "
 			"never cross restricted fund pools"
@@ -372,19 +454,31 @@ def plan_shifts(facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medic
 
 	camp_count = max(1, len(shelter_plan.get("camps", [])))
 	required_per_shift = camp_count * min_staff
-	shifts_per_day = int(max_hours // shift_len) if shift_len > 0 else 0
+	operation_hours = max(
+		[_hours_in_window(str(f.get("raw_quote", ""))) for f in _find_facts(facts, area="shifts", type_name="time_window")]
+		+ [_hours_in_window(str(f.get("raw_quote", ""))) for f in _find_facts(facts, area="shifts", type_name="duration")]
+		or [0.0]
+	)
+	shifts_per_day = (
+		int(math.ceil(operation_hours / shift_len))
+		if operation_hours > 0 and shift_len > 0
+		else int(max_hours // shift_len) if shift_len > 0 else 0
+	)
 	day_required = required_per_shift * shifts_per_day
+	shifts_per_volunteer = int(max_hours // shift_len) if shift_len > 0 else 0
 
 	days = []
 	infeasible = []
 	for day in range(1, 6):
-		available_slots = volunteers * shifts_per_day
+		available_slots = volunteers * shifts_per_volunteer
 		if not volunteers or not shift_len or not max_hours or not min_staff:
 			infeasible.append("missing volunteer count, shift length, max hours, or minimum staffing constraint")
 		if available_slots < day_required:
 			infeasible.append(
 				f"day {day}: requires {day_required} volunteer slots but only {available_slots} available"
 			)
+		if required_per_shift > volunteers:
+			infeasible.append(f"day {day}: each shift needs {required_per_shift} distinct volunteers but only {volunteers} are available")
 		assignments = []
 		cursor = day % max(1, volunteers)
 		for shift in range(1, shifts_per_day + 1):
@@ -427,7 +521,7 @@ def build_plan(facts: list[dict[str, Any]], areas_to_recompute: list[str], previ
 		medical_plan = plan_medical(facts)
 		plan["medical"] = medical_plan
 	if "transport" in areas_to_recompute:
-		transport_plan = plan_transport(facts, food_plan, medical_plan)
+		transport_plan = plan_transport(facts, food_plan, medical_plan, shelter_plan)
 		plan["transport"] = transport_plan
 	if "budget" in areas_to_recompute:
 		budget_plan = plan_budget(facts, shelter_plan, food_plan, medical_plan, transport_plan)

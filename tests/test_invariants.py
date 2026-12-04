@@ -139,6 +139,57 @@ def test_new_constraint_types_do_not_crash():
     assert "budget" in plan
 
 
+def test_higher_count_rule_can_come_from_another_message():
+    data_dir = Path(__file__).parent / "data"
+    rows = _load_rows_from_messages(data_dir / "higher_count_rule.txt")
+    resolved = resolve_records(rows, [])
+    family_count = next(
+        fact for fact in resolved["facts"]
+        if fact.get("subject") == "families"
+    )
+    decision = next(
+        item for item in resolved["decisions"]
+        if item.get("rule") == "count_conflict_higher"
+    )
+    assert family_count["value"] == "112"
+    assert decision["message_id"] == "11"
+    assert decision["rule_source_message_id"] == "2"
+
+
+def test_reader_normalizes_fund_vehicle_and_shelter_requirement_types():
+    from reader import BatchExtraction, _normalize_types
+
+    data_dir = Path(__file__).parent / "data"
+    rows = _load_rows_from_messages(data_dir / "normalized_model_types.txt")
+    extraction = BatchExtraction.model_validate({
+        "messages": [{
+            "id": row["id"], "kind": "fact", "sender": row["sender"],
+            "date": row["date"], "items": row["items"],
+        } for row in rows]
+    })
+    normalized = _normalize_types(extraction).messages[0].items
+
+    commitment = next(item for item in normalized if item.subject == "food_commitment")
+    release = next(item for item in normalized if item.subject == "food_release_1")
+    vehicle = next(item for item in normalized if item.subject == "pickup")
+    section = next(item for item in normalized if item.subject == "women_children_section")
+    assert (commitment.type, commitment.area, commitment.scope) == ("fund_pool", "budget", "food")
+    assert (release.type, release.scope) == ("fund_release", "food")
+    assert vehicle.type == "weight_limit"
+    assert section.type == "ratio"
+
+
+def test_family_ration_and_shelter_capacity_are_calculated_from_facts():
+    rows = _load_rows_from_messages(Path(__file__).parent / "data" / "family_shelter_plan.txt")
+    resolved = resolve_records(rows, [])
+    plan = build_plan(resolved["facts"], impacted_areas(resolved["changed_keys"], True), {})
+
+    assert plan["shelter"]["total_people"] == 560
+    assert plan["shelter"]["camps"][0]["women_children_section"] == 175
+    assert plan["food"]["need_kg"] == 1680
+    assert plan["food"]["cost"] == 436800
+
+
 def test_update_selects_new_messages_and_merges_saved_facts(tmp_path: Path):
     data_dir = Path(__file__).parent / "data"
     initial_messages = parse_messages_file(data_dir / "sample_pack.txt")
@@ -240,9 +291,41 @@ def test_groq_retry_is_traced_separately_with_reported_tokens():
     assert payload == {"ok": True}
     assert output == '{"ok":true}'
     assert len(attempts) == 2
-    assert attempts[0][2].startswith("call failed; retrying: 429")
+    assert attempts[0][2].startswith("call failed; transport retrying: 429")
     assert attempts[0][1].total_tokens is None
     assert attempts[1][1].total_tokens == usage.total_tokens == 11
+
+
+def test_json_mode_recovery_parses_object_without_response_format():
+    from groq_client import GroqClient
+
+    class FakeCompletions:
+        request = None
+
+        def create(self, **kwargs):
+            self.request = kwargs
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='prefix ```json\n{"ok":true}\n```'))],
+                usage=SimpleNamespace(prompt_tokens=7, completion_tokens=4, total_tokens=11),
+            )
+
+    completions = FakeCompletions()
+    client = GroqClient.__new__(GroqClient)
+    client.settings = SimpleNamespace(
+        max_retries=0, retry_backoff_seconds=0, model_timeout_seconds=4, temperature=0,
+    )
+    client.client = SimpleNamespace(
+        with_options=lambda **kwargs: SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+    )
+    payload, usage, _ = client.call_json(
+        model_name="candidate", system_prompt="system", user_prompt="user", use_json_mode=False,
+    )
+
+    assert payload == {"ok": True}
+    assert "response_format" not in completions.request
+    assert usage.total_tokens == 11
 
 
 def test_html_report_has_all_tabs_and_embedded_assets(tmp_path: Path):

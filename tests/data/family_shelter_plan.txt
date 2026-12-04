@@ -1,0 +1,11 @@
+id: S1
+sender: test
+channel: file
+date: 2026-11-01
+text: Facts for family-based shelter and ration calculations.
+FACT area=shelter type=capacity subject=Camp_A op=set value=250 unit=people scope=Camp_A raw=capacity 250 people
+FACT area=shelter type=count subject=families op=set value=112 unit=families scope=all raw=112 families
+FACT area=shelter type=ratio subject=people_per_family op=set value=5 unit=people scope=all raw=5 people per family
+FACT area=shelter type=ratio subject=women_children_share op=set value=70 unit=percent scope=all raw=70 percent
+FACT area=food type=rate subject=family_ration op=set value=3 unit=kg per day scope=all raw=3 kg per family per day
+FACT area=food type=price subject=ration_price op=set value=260 unit=Rs per kg scope=all raw=260 Rs per kg

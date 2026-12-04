@@ -26,6 +26,9 @@ KNOWN_TYPES = {
 	"vehicle_restriction",
 	"time_window",
 	"fund_pool",
+	"fund_release",
+	"budget",
+	"vehicle",
 	"max_hours",
 	"min_staffing",
 	"requirement",
@@ -61,7 +64,7 @@ class BatchExtraction(BaseModel):
 def _system_prompt() -> str:
 	return (
 		"Extract structured records from the supplied flood-relief messages only. "
-		"Return compact JSON only. No markdown. "
+		"Respond with a single valid JSON object only. No markdown. "
 		"Do not invent or infer facts. Preserve unknown constraints as type=other and quote their exact wording. "
 		"Return exactly one result for each supplied message and preserve its id. "
 		"Use kind=irrelevant only when the message has no relief-planning relevance; "
@@ -115,8 +118,36 @@ def _build_batch_prompt(messages: list[ParsedMessage]) -> str:
 
 def _normalize_types(extraction: BatchExtraction) -> BatchExtraction:
 	for msg in extraction.messages:
+		fund_scopes = [
+			str(item.scope or "")
+			for item in msg.items
+			if item.type.lower() in {"budget", "fund_pool"}
+			and any(word in str(item.scope or "").lower() for word in ["food", "medical", "shelter", "transport"])
+		]
 		normalized_items = []
 		for item in msg.items:
+			original_type = item.type.lower()
+			description = f"{item.subject} {item.scope or ''} {item.raw_quote}".lower()
+			if original_type == "budget" and any(word in description for word in ["release", "released", "will be released"]):
+				item.type = "fund_release"
+				item.area = "budget"
+				item.scope = _canonical_fund_scope(
+					fund_scopes[0], item.area, fund_scopes[0]
+				) if fund_scopes else str(item.scope or "unclassified")
+			elif original_type == "budget" and any(word in description for word in ["fund", "commit", "grant"]):
+				item.type = "fund_pool"
+				item.area = "budget"
+				item.scope = _canonical_fund_scope(description, item.area, item.scope)
+			elif original_type == "vehicle" and "kg" in str(item.unit or "").lower():
+				item.type = "weight_limit"
+				item.area = "transport"
+			elif (
+				original_type == "requirement"
+				and item.area.lower() == "shelter"
+				and any(word in description for word in ["women", "children"])
+				and "%" in str(item.value)
+			):
+				item.type = "ratio"
 			if item.type not in KNOWN_TYPES:
 				item.type = "other"
 			if not item.raw_quote:
@@ -124,6 +155,19 @@ def _normalize_types(extraction: BatchExtraction) -> BatchExtraction:
 			normalized_items.append(item)
 		msg.items = normalized_items
 	return extraction
+
+
+def _canonical_fund_scope(description: str, original_area: str, original_scope: str | None) -> str:
+	text = f"{description} {original_area} {original_scope or ''}".lower()
+	if "food" in text or "nutrition" in text:
+		return "food"
+	if "medical" in text or "medicine" in text:
+		return "medical"
+	if "shelter" in text and "transport" in text:
+		return "shelter_transport"
+	if "shelter" in text or "transport" in text:
+		return "shelter_transport"
+	return "unclassified"
 
 
 def _try_call_and_validate(
@@ -135,6 +179,7 @@ def _try_call_and_validate(
 	max_output_tokens: int,
 	allow_one_validation_retry: bool = True,
     deadline_monotonic: float | None = None,
+    use_json_mode: bool = True,
 ) -> tuple[BatchExtraction | None, str | None, bool]:
 	validation_attempts = 2 if allow_one_validation_retry else 1
 	last_error: str | None = None
@@ -148,6 +193,7 @@ def _try_call_and_validate(
 				user_prompt=prompt,
 				max_output_tokens=max_output_tokens,
 				deadline_monotonic=deadline_monotonic,
+				use_json_mode=use_json_mode,
 				on_attempt=lambda output, tokens, error: tracer.add_model_call(
 					model_name=model_name,
 					area_tag="reading",
@@ -169,6 +215,7 @@ def _try_call_and_validate(
 				continue
 		except ModelCallError as exc:
 			last_error = str(exc)
+			validation_failed = "time budget exhausted" not in last_error.lower()
 			if tracer.calls and tracer.calls[-1].model_name == model_name and tracer.calls[-1].error is None:
 				tracer.calls[-1].error = str(exc)
 			break
@@ -207,26 +254,35 @@ def extract_messages_with_fallback(
 
 	# Rule: first run reads all new messages in one batch; updates call this per single message.
 	prompt = _build_batch_prompt(messages)
-	extracted, err_primary, primary_validation_failed = _try_call_and_validate(
-		client=client,
-		tracer=tracer,
-		model_name=settings.primary_model,
-		prompt=prompt,
-		max_output_tokens=settings.model_max_output_tokens,
-		allow_one_validation_retry=True,
-		deadline_monotonic=deadline_monotonic,
-	)
-	err_fallback = "not attempted; primary failed before schema validation"
-	if extracted is None and primary_validation_failed:
-		extracted, err_fallback, _ = _try_call_and_validate(
+	extracted = None
+	last_error = ""
+	variants = [
+		(settings.primary_model, True, True),
+		(settings.primary_model, False, False),
+		(settings.fallback_model, True, False),
+		(settings.fallback_model, False, False),
+	]
+	for index, (model_name, use_json_mode, allow_validation_retry) in enumerate(variants):
+		calls_before = len(tracer.calls)
+		extracted, last_error, retry_recovery = _try_call_and_validate(
 			client=client,
 			tracer=tracer,
-			model_name=settings.fallback_model,
+			model_name=model_name,
 			prompt=prompt,
 			max_output_tokens=settings.model_max_output_tokens,
-			allow_one_validation_retry=True,
+			allow_one_validation_retry=allow_validation_retry,
 			deadline_monotonic=deadline_monotonic,
+			use_json_mode=use_json_mode,
 		)
+		if extracted is not None:
+			break
+		if not retry_recovery:
+			break
+		if index + 1 < len(variants) and len(tracer.calls) > calls_before:
+			next_model, next_json_mode, _ = variants[index + 1]
+			last_call = tracer.calls[-1]
+			next_mode = "JSON mode" if next_json_mode else "JSON mode disabled"
+			last_call.error = (last_call.error or "call failed") + f"; recovery retry: {next_model}, {next_mode}"
 	if extracted is None:
 			for msg in messages:
 				unreadable.append(
@@ -234,7 +290,7 @@ def extract_messages_with_fallback(
 						"id": msg.msg_id,
 						"sender": msg.sender,
 						"date": msg.date,
-						"reason": f"unreadable after primary+fallback: {err_primary}; {err_fallback}",
+						"reason": f"unreadable after configured model/mode attempts: {last_error}",
 						"raw": msg.text,
 					}
 				)

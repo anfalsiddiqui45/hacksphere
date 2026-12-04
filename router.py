@@ -6,7 +6,7 @@ from __future__ import annotations
 ALL_AREAS = ["shelter", "food", "transport", "medical", "budget", "shifts"]
 
 DEPENDENCIES = {
-	"shelter": {"budget", "shifts"},
+	"shelter": {"food", "budget", "shifts"},
 	"food": {"budget", "transport"},
 	"transport": {"budget"},
 	"medical": {"budget", "transport", "shifts"},

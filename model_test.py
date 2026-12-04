@@ -22,22 +22,25 @@ def main() -> int:
     sample = Path(__file__).parent / "tests" / "data" / "roman_urdu_sample.txt"
     messages = parse_messages_file(sample)
     prompt = _build_batch_prompt(messages)
-    models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"]
+    models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
     client = Groq(api_key=settings.groq_api_key, timeout=settings.model_timeout_seconds)
 
     for model in models:
         print(f"\nMODEL {model}")
         try:
-            response = client.chat.completions.create(
-                model=model,
-                temperature=0,
-                response_format={"type": "json_object"},
-                max_completion_tokens=settings.model_max_output_tokens,
-                messages=[
+            request_args = {
+                "model": model,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "max_completion_tokens": settings.model_max_output_tokens,
+                "messages": [
                     {"role": "system", "content": _system_prompt()},
                     {"role": "user", "content": prompt},
                 ],
-            )
+            }
+            if model.startswith("openai/gpt-oss-"):
+                request_args["reasoning_effort"] = settings.reasoning_effort
+            response = client.chat.completions.create(**request_args)
             output = response.choices[0].message.content or "{}"
             try:
                 parsed = BatchExtraction.model_validate_json(output)

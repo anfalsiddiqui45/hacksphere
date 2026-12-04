@@ -65,12 +65,12 @@ messages.txt
 
 ## Model Policy and Why
 Primary model:
-- llama-3.3-70b-versatile
+- openai/gpt-oss-20b
 - used for extraction-only reading, configurable through the environment
 
 Fallback model:
-- llama-3.1-8b-instant
-- used only after the primary model fails schema validation twice
+- openai/gpt-oss-120b
+- tried after the primary fails validation or the API call fails; the reader also retries the primary once without JSON mode
 
 Why this split:
 - keeps normal runs fast
