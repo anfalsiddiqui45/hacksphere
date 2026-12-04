@@ -1,0 +1,8 @@
+.env
+.venv/
+state.json
+plan.json
+trace.txt
+report.html
+__pycache__/
+.pytest_cache/

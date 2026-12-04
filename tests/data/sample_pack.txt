@@ -1,0 +1,40 @@
+id: M1
+sender: ops@relief.org
+channel: email
+date: 2026-12-01
+text: Initial shelter and food picture.
+FACT area=shelter type=capacity subject=Camp_A op=set value=300 unit=people scope=Camp_A raw=Camp_A can host 300
+FACT area=shelter type=capacity subject=Camp_B op=set value=250 unit=people scope=Camp_B raw=Camp_B can host 250
+FACT area=shelter type=rule_ratio subject=women_children_share op=set value=40 unit=percent scope=all_camps raw=women aur bachon ke liye 40% section
+FACT area=food type=count subject=families op=set value=90 unit=family scope=all raw=about 90 families
+FACT area=food type=rule_ratio subject=people_per_family op=set value=5 unit=people scope=all raw=average 5 per family
+FACT area=food type=rate subject=ration_per_person op=set value=0.6 unit=kg/day scope=all raw=0.6 kg per person per day
+FACT area=food type=price subject=rice_rate op=set value=110 unit=currency/kg scope=all raw=rice naya rate 110
+---
+id: M2
+sender: transport.lead
+channel: whatsapp
+date: 2026-12-01
+text: Transport details and medical chain.
+FACT area=transport type=weight_limit subject=Truck_1 op=set value=1000 unit=kg scope=all raw=truck 1 max 1000kg
+FACT area=transport type=price subject=Truck_1 op=set value=2500 unit=currency/trip scope=all raw=trip cost 2500
+FACT area=transport type=weight_limit subject=Van_Cold op=set value=600 unit=kg scope=all raw=van cold max 600kg
+FACT area=transport type=price subject=Van_Cold op=set value=1800 unit=currency/trip scope=all raw=van cold trip 1800
+FACT area=transport type=requirement subject=Van_Cold op=needs value=generator unit=bool scope=all raw=van cold has generator
+FACT area=transport type=road_closure subject=BridgeRoad op=close value=closed unit=text scope=blocked_zone raw=bridge road band hai
+FACT area=medical type=count subject=vaccine op=set value=250 unit=unit scope=medical_camp raw=vaccine stock 250
+FACT area=medical type=price subject=vaccine op=set value=45 unit=currency/unit scope=medical_camp raw=price 45 each
+FACT area=medical type=time_window subject=doctor op=window value=09:00-14:00 unit=hours scope=all raw=doctor available 9 to 2
+---
+id: M3
+sender: finance@relief.org
+channel: notice
+date: 2026-12-01
+text: Restricted budgets.
+FACT area=budget type=fund_pool subject=food_pool op=set value=450000 unit=currency scope=food raw=food fund only for food
+FACT area=budget type=fund_pool subject=medical_pool op=set value=180000 unit=currency scope=medical raw=medical fund only for medicine
+FACT area=budget type=fund_pool subject=core_pool op=set value=220000 unit=currency scope=shelter_transport raw=shelter and transport pool
+FACT area=shifts type=count subject=volunteers op=set value=30 unit=people scope=all raw=30 volunteers available
+FACT area=shifts type=duration subject=shift_length op=set value=8 unit=hours scope=all raw=8 hour shifts
+FACT area=shifts type=max_hours subject=volunteer_daily_cap op=set value=10 unit=hours/day scope=all raw=max 10 hours per volunteer
+FACT area=shifts type=min_staffing subject=camp_shift_staff op=set value=3 unit=people scope=each_camp raw=minimum 3 per camp per shift

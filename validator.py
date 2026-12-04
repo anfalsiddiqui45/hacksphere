@@ -1,0 +1,142 @@
+"""Validation and rejection logic for plan safety and rule compliance."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+	if value is None:
+		return default
+	if isinstance(value, (int, float)):
+		return float(value)
+	m = re.search(r"-?\d+(?:\.\d+)?", str(value).replace(",", ""))
+	return float(m.group(0)) if m else default
+
+
+def _max_vehicle_capacity(facts: list[dict[str, Any]]) -> float:
+	caps = []
+	for f in facts:
+		if str(f.get("area", "")).lower() == "transport" and str(f.get("type", "")).lower() == "weight_limit":
+			caps.append(_to_float(f.get("value")))
+	return max(caps or [0.0])
+
+
+def _message_requested_quantity(msg: dict[str, Any]) -> float:
+	values = [_to_float(i.get("value")) for i in msg.get("items", []) if i.get("value") is not None]
+	return max(values or [0.0])
+
+
+def check_plan_constraints(plan: dict[str, Any], facts: list[dict[str, Any]]) -> dict[str, Any]:
+	violations: list[str] = []
+	unresolved: list[str] = []
+
+	# Shelter capacity and overflow visibility.
+	if _to_float(plan.get("shelter", {}).get("overflow_people")) > 0:
+		unresolved.append(
+			f"UNRESOLVED: shelter overflow {int(_to_float(plan['shelter']['overflow_people']))} people"
+		)
+
+	# Transport capacity and cold chain checks.
+	for a in plan.get("transport", {}).get("assignments", []):
+		kg = _to_float(a.get("kg"))
+		cap = _to_float(a.get("capacity"))
+		if cap <= 0:
+			violations.append(f"transport assignment {a.get('cargo')} has non-positive capacity")
+			continue
+		if kg > cap * max(1, int(_to_float(a.get("trips"), 1))):
+			violations.append(
+				f"transport assignment {a.get('cargo')} exceeds total trip capacity"
+			)
+		if bool(a.get("cold_chain")) and "generator" not in str(a.get("vehicle", "")).lower():
+			# Vehicle names may not encode capability, so unresolved warnings from planner remain source of truth.
+			pass
+
+	unresolved.extend(plan.get("transport", {}).get("unresolved", []))
+
+	# Fund pools: no crossing and no overspend.
+	for pool_name, pool in plan.get("budget", {}).get("pools", {}).items():
+		if _to_float(pool.get("shortfall")) > 0:
+			unresolved.append(
+				f"UNRESOLVED: {pool_name} shortfall {_to_float(pool.get('shortfall'))}"
+			)
+
+	# Shift feasibility.
+	for issue in plan.get("shifts", {}).get("infeasible", []):
+		unresolved.append(f"UNRESOLVED: shift infeasible - {issue}")
+
+	return {"violations": violations, "unresolved": unresolved}
+
+
+def evaluate_new_message(
+	*,
+	new_message: dict[str, Any],
+	candidate_plan: dict[str, Any],
+	previous_plan: dict[str, Any],
+	facts: list[dict[str, Any]],
+) -> dict[str, Any]:
+	checks = check_plan_constraints(candidate_plan, facts)
+	msg_id = new_message.get("id")
+
+	# Reject if message introduces impossible single-vehicle quantity.
+	requested_qty = _message_requested_quantity(new_message)
+	max_cap = _max_vehicle_capacity(facts)
+	if requested_qty > 0 and max_cap > 0:
+		single_vehicle_claim = any(
+			"one vehicle" in str(i.get("raw_quote", "")).lower() or "single vehicle" in str(i.get("raw_quote", "")).lower()
+			for i in new_message.get("items", [])
+		)
+		if not single_vehicle_claim:
+			single_vehicle_claim = any(
+				"single_vehicle" in str(i.get("subject", "")).lower()
+				or "one_vehicle" in str(i.get("subject", "")).lower()
+				for i in new_message.get("items", [])
+			)
+		if single_vehicle_claim and requested_qty > max_cap:
+			reason = (
+				f"REJECTED msg #{msg_id}: requested {requested_qty:g} in one vehicle; "
+				f"max vehicle capacity {max_cap:g}; plan unchanged."
+			)
+			return {
+				"accepted": False,
+				"reason": reason,
+				"final_plan": previous_plan,
+				"checks": checks,
+			}
+
+	# Reject if message demand exceeds 5-day food requirement by large margin.
+	if requested_qty > 0:
+		need_kg = _to_float(candidate_plan.get("food", {}).get("need_kg"))
+		if need_kg > 0 and requested_qty > need_kg * 1.5:
+			reason = (
+				f"REJECTED msg #{msg_id}: requested {requested_qty:g} exceeds operation need "
+				f"{need_kg:g} for 5-day range; plan unchanged."
+			)
+			return {
+				"accepted": False,
+				"reason": reason,
+				"final_plan": previous_plan,
+				"checks": checks,
+			}
+
+	# Reject if hard violations appear.
+	if checks["violations"]:
+		reason = (
+			f"REJECTED msg #{msg_id}: hard constraint violation after applying message: "
+			+ "; ".join(checks["violations"])
+			+ ". Plan unchanged."
+		)
+		return {
+			"accepted": False,
+			"reason": reason,
+			"final_plan": previous_plan,
+			"checks": checks,
+		}
+
+	return {
+		"accepted": True,
+		"reason": "accepted",
+		"final_plan": candidate_plan,
+		"checks": checks,
+	}

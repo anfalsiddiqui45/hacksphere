@@ -1,0 +1,6 @@
+id: M8
+sender: donors
+channel: email
+date: 2026-12-03
+text: New restricted grant.
+FACT area=budget type=fund_pool subject=nutrition_grant op=set value=90000 unit=currency scope=food raw=grant restricted to food only

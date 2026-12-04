@@ -1,0 +1,6 @@
+id: M6
+sender: logistics
+channel: notice
+date: 2026-12-03
+text: New fuel cap for district runs.
+FACT area=transport type=other subject=fuel_limit op=restrict value=300 unit=liter/day scope=district_runs raw=fuel limit 300 liters/day

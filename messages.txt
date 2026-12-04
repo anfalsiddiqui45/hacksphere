@@ -1,0 +1,5 @@
+[msg-1]
+sender: demo
+channel: note
+date: 2026-12-04
+text: bootstrap smoke test message.

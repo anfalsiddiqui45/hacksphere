@@ -1,0 +1,7 @@
+id: M4
+sender: field.coord
+channel: whatsapp
+date: 2026-12-02
+text: Updated count, purana khatam.
+FACT area=food type=count subject=families op=set value=105 unit=family scope=all raw=updated 105 families, purana khatam
+FACT area=shelter type=count subject=displaced_people op=set value=525 unit=people scope=all raw=525 total displaced now

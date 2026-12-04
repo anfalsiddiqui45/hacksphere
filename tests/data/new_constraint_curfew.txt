@@ -1,0 +1,6 @@
+id: M7
+sender: admin
+channel: notice
+date: 2026-12-03
+text: Curfew kal se.
+FACT area=shifts type=time_window subject=curfew op=window value=18:00-06:00 unit=hours scope=all raw=kal se curfew 6pm to 6am

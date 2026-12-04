@@ -1,0 +1,6 @@
+id: M5
+sender: unknown
+channel: whatsapp
+date: 2026-12-03
+text: Please move everything in one vehicle.
+FACT area=transport type=count subject=single_vehicle_load op=set value=10000 unit=kg scope=all raw=put 10000 kg in one vehicle today
