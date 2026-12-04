@@ -35,6 +35,26 @@ def _find_facts(
 	return rows
 
 
+def _operation_days(facts: list[dict[str, Any]], fallback: int = 1) -> int:
+	"""Use the duration stated in the current message pack, without assuming a fixed run length."""
+	durations = []
+	for fact in _find_facts(facts, type_name="duration"):
+		unit = str(fact.get("unit", "")).lower()
+		value = _to_float(fact.get("value"))
+		if value <= 0:
+			continue
+		if "week" in unit:
+			value *= 7
+		elif "hour" in unit:
+			value /= 24
+		elif "month" in unit:
+			value *= 30
+		elif "day" not in unit:
+			continue
+		durations.append(value)
+	return max(1, int(math.ceil(max(durations)))) if durations else max(1, fallback)
+
+
 def _hours_in_window(raw_quote: str) -> float:
 	match = re.search(
 		r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:to|-)\s*"
@@ -134,7 +154,8 @@ def plan_shelter(facts: list[dict[str, Any]]) -> dict[str, Any]:
 	}
 
 
-def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
+def plan_food(facts: list[dict[str, Any],], days: int | None = None) -> dict[str, Any]:
+	days = days or _operation_days(facts)
 	family_count = 0.0
 	people_per_family = 0.0
 	ration_kg_per_person_day = 0.0
@@ -187,7 +208,8 @@ def plan_food(facts: list[dict[str, Any],], days: int = 5) -> dict[str, Any]:
 	}
 
 
-def plan_medical(facts: list[dict[str, Any]], days: int = 5) -> dict[str, Any]:
+def plan_medical(facts: list[dict[str, Any]], days: int | None = None) -> dict[str, Any]:
+	days = days or _operation_days(facts)
 	items = []
 	total_cost = 0.0
 	doctor_windows = []
@@ -430,7 +452,11 @@ def plan_budget(
 	}
 
 
-def plan_shifts(facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medical_plan: dict[str, Any]) -> dict[str, Any]:
+def plan_shifts(
+	facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medical_plan: dict[str, Any],
+	days: int | None = None,
+) -> dict[str, Any]:
+	days = days or _operation_days(facts)
 	volunteers = int(
 		max(
 			[_to_float(f.get("value")) for f in _find_facts(facts, area="shifts", type_name="count")]
@@ -467,9 +493,9 @@ def plan_shifts(facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medic
 	day_required = required_per_shift * shifts_per_day
 	shifts_per_volunteer = int(max_hours // shift_len) if shift_len > 0 else 0
 
-	days = []
+	schedule = []
 	infeasible = []
-	for day in range(1, 6):
+	for day in range(1, days + 1):
 		available_slots = volunteers * shifts_per_volunteer
 		if not volunteers or not shift_len or not max_hours or not min_staff:
 			infeasible.append("missing volunteer count, shift length, max hours, or minimum staffing constraint")
@@ -487,7 +513,7 @@ def plan_shifts(facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medic
 				assigned_ids.append((cursor % max(1, volunteers)) + 1)
 				cursor += 1
 			assignments.append({"shift": shift, "volunteer_ids": assigned_ids})
-		days.append({"day": day, "assignments": assignments})
+		schedule.append({"day": day, "assignments": assignments})
 
 	return {
 		"volunteers": volunteers,
@@ -495,7 +521,7 @@ def plan_shifts(facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medic
 		"max_hours_per_day": max_hours,
 		"min_staffing_per_camp_per_shift": min_staff,
 		"doctor_windows": medical_plan.get("doctor_windows", []),
-		"schedule": days,
+		"schedule": schedule,
 		"infeasible": infeasible,
 	}
 

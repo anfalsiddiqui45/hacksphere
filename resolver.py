@@ -32,14 +32,26 @@ def resolve_relative_dates(date_text: str, message_date: str) -> str:
 def fact_key(item: dict[str, Any]) -> str:
 	area = str(item.get("area", "")).lower()
 	type_name = str(item.get("type", "")).lower()
+	subject = str(item.get("subject", ""))
 	if area == "food" and type_name in {"rate", "price"}:
 		type_name = "food_rate"
+	if type_name == "count":
+		words = subject.lower()
+		aliases = {
+			"families": ("famil", "household"),
+			"people": ("people", "person", "population", "displaced", "resident"),
+			"volunteers": ("volunteer", "staff"),
+		}
+		for canonical, tokens in aliases.items():
+			if any(token in words for token in tokens):
+				subject = canonical
+				break
 	scope = "" if type_name == "count" else str(item.get("scope", ""))
 	return "|".join(
 		[
 			area,
 			type_name,
-			str(item.get("subject", "")),
+			subject,
 		scope,
 		]
 	)
@@ -70,6 +82,13 @@ def resolve_records(
 		(row.get("id") for row in extracted_messages if _message_has_explicit_higher_rule(str(row.get("text", "")))),
 		None,
 	)
+	if higher_rule_source is None:
+		higher_rule_fact = next(
+			(f for f in existing_facts if _message_has_explicit_higher_rule(str(f.get("raw_quote", "")))),
+			None,
+		)
+		if higher_rule_fact:
+			higher_rule_source = higher_rule_fact.get("source_message_id")
 
 	for row in extracted_messages:
 		msg_id = row.get("id")

@@ -3,7 +3,7 @@
 Reliable, demo-safe planner for HackShpere.
 
 ## Problem
-The app reads messy multi-channel relief messages from a file and builds a valid 5-day plan for:
+The app reads messy multi-channel relief messages from a file and builds a plan using the operation duration stated in the messages for:
 - shelter
 - food
 - transport

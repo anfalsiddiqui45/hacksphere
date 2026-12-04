@@ -110,13 +110,14 @@ def evaluate_new_message(
 				"checks": checks,
 			}
 
-	# Reject if message demand exceeds 5-day food requirement by large margin.
+	# Reject if message demand exceeds the duration-aware food requirement by a large margin.
 	if requested_qty > 0:
 		need_kg = _to_float(candidate_plan.get("food", {}).get("need_kg"))
 		if need_kg > 0 and requested_qty > need_kg * 1.5:
+			days = int(_to_float(candidate_plan.get("food", {}).get("days"), 1))
 			reason = (
 				f"REJECTED msg #{msg_id}: requested {requested_qty:g} exceeds operation need "
-				f"{need_kg:g} for 5-day range; plan unchanged."
+				f"{need_kg:g} for {days}-day range; plan unchanged."
 			)
 			return {
 				"accepted": False,

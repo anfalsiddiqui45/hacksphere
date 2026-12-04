@@ -156,6 +156,33 @@ def test_higher_count_rule_can_come_from_another_message():
     assert decision["rule_source_message_id"] == "2"
 
 
+def test_plan_duration_comes_from_current_pack_not_sample_length():
+    facts = [
+        {"area": "shelter", "type": "duration", "subject": "operation", "value": "9", "unit": "days"},
+        {"area": "shelter", "type": "count", "subject": "families", "value": "10", "unit": "families"},
+        {"area": "shelter", "type": "ratio", "subject": "people per family", "value": "4", "unit": "people", "scope": "family"},
+        {"area": "food", "type": "rate", "subject": "family ration", "value": "2", "unit": "kg per family per day"},
+    ]
+    food = build_plan(facts, ["food"], {}).get("food", {})
+    assert food["days"] == 9
+    assert food["need_kg"] == 180
+
+
+def test_family_count_aliases_conflict_across_differently_worded_subjects():
+    rows = [
+        {"id": "a", "kind": "fact", "date": "2026-12-01", "items": [
+            {"area": "shelter", "type": "count", "subject": "official household count", "value": "40"},
+        ]},
+        {"id": "b", "kind": "fact", "date": "2026-12-02", "items": [
+            {"area": "shelter", "type": "count", "subject": "families displaced", "value": "52"},
+        ]},
+    ]
+    resolved = resolve_records(rows, [])
+    family_counts = [f for f in resolved["facts"] if f.get("type") == "count"]
+    assert len(family_counts) == 1
+    assert family_counts[0]["value"] == "52"
+
+
 def test_reader_normalizes_fund_vehicle_and_shelter_requirement_types():
     from reader import BatchExtraction, _normalize_types
 
