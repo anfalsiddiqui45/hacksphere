@@ -9,6 +9,7 @@ from typing import Any
 
 
 PRIORITY_ORDER = ["medical_life_saving", "food", "shelter", "comfort"]
+PLAN_HORIZON_DAYS = 5
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
@@ -35,24 +36,33 @@ def _find_facts(
 	return rows
 
 
-def _operation_days(facts: list[dict[str, Any]], fallback: int = 1) -> int:
-	"""Use the duration stated in the current message pack, without assuming a fixed run length."""
-	durations = []
+def _operation_duration_in_days(fact: dict[str, Any]) -> float | None:
+	unit = str(fact.get("unit", "")).lower()
+	value = _to_float(fact.get("value"))
+	if value <= 0:
+		return None
+	if "week" in unit:
+		return value * 7
+	if "day" in unit:
+		return value
+	if "hour" in unit:
+		return value / 24
+	return None
+
+
+def operation_horizon_conflicts(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+	"""Return explicit operation-length facts that conflict with the fixed task horizon."""
+	conflicts = []
 	for fact in _find_facts(facts, type_name="duration"):
-		unit = str(fact.get("unit", "")).lower()
-		value = _to_float(fact.get("value"))
-		if value <= 0:
+		description = " ".join(
+			str(fact.get(key, "")) for key in ("subject", "scope", "raw_quote")
+		).lower()
+		if not any(token in description for token in ("operation", "relief period", "planning period")):
 			continue
-		if "week" in unit:
-			value *= 7
-		elif "hour" in unit:
-			value /= 24
-		elif "month" in unit:
-			value *= 30
-		elif "day" not in unit:
-			continue
-		durations.append(value)
-	return max(1, int(math.ceil(max(durations)))) if durations else max(1, fallback)
+		days = _operation_duration_in_days(fact)
+		if days is not None and not math.isclose(days, PLAN_HORIZON_DAYS):
+			conflicts.append(fact)
+	return conflicts
 
 
 def _hours_in_window(raw_quote: str) -> float:
@@ -155,7 +165,7 @@ def plan_shelter(facts: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def plan_food(facts: list[dict[str, Any],], days: int | None = None) -> dict[str, Any]:
-	days = days or _operation_days(facts)
+	days = PLAN_HORIZON_DAYS
 	family_count = 0.0
 	people_per_family = 0.0
 	ration_kg_per_person_day = 0.0
@@ -209,7 +219,7 @@ def plan_food(facts: list[dict[str, Any],], days: int | None = None) -> dict[str
 
 
 def plan_medical(facts: list[dict[str, Any]], days: int | None = None) -> dict[str, Any]:
-	days = days or _operation_days(facts)
+	days = PLAN_HORIZON_DAYS
 	items = []
 	total_cost = 0.0
 	doctor_windows = []
@@ -456,7 +466,7 @@ def plan_shifts(
 	facts: list[dict[str, Any]], shelter_plan: dict[str, Any], medical_plan: dict[str, Any],
 	days: int | None = None,
 ) -> dict[str, Any]:
-	days = days or _operation_days(facts)
+	days = PLAN_HORIZON_DAYS
 	volunteers = int(
 		max(
 			[_to_float(f.get("value")) for f in _find_facts(facts, area="shifts", type_name="count")]

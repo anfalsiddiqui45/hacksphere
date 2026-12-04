@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from planner import PLAN_HORIZON_DAYS, _operation_duration_in_days
+
 
 def _to_float(value: Any, default: float = 0.0) -> float:
 	if value is None:
@@ -83,6 +85,26 @@ def evaluate_new_message(
 ) -> dict[str, Any]:
 	checks = check_plan_constraints(candidate_plan, facts)
 	msg_id = new_message.get("id")
+	for item in new_message.get("items", []):
+		if str(item.get("type", "")).lower() != "duration":
+			continue
+		description = " ".join(
+			str(item.get(key, "")) for key in ("subject", "scope", "raw_quote")
+		).lower()
+		if not any(token in description for token in ("operation", "relief period", "planning period")):
+			continue
+		days = _operation_duration_in_days(item)
+		if days is not None and abs(days - PLAN_HORIZON_DAYS) > 1e-9:
+			reason = (
+				f"REJECTED msg #{msg_id}: stated {days:g}-day duration conflicts with the required "
+				f"{PLAN_HORIZON_DAYS}-day operation; plan unchanged."
+			)
+			return {
+				"accepted": False,
+				"reason": reason,
+				"final_plan": previous_plan,
+				"checks": checks,
+			}
 
 	# Reject if message introduces impossible single-vehicle quantity.
 	requested_qty = _message_requested_quantity(new_message)

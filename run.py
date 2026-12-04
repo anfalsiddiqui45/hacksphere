@@ -10,7 +10,7 @@ from pathlib import Path
 
 from config import get_settings
 from parse import parse_messages_file
-from planner import build_plan
+from planner import PLAN_HORIZON_DAYS, build_plan, operation_horizon_conflicts
 from reader import extract_messages_with_fallback
 from report import write_report
 from resolver import resolve_records
@@ -56,6 +56,33 @@ def _record_fact_conflicts(
             decision=decision["decision"],
             details=decision["details"],
         )
+
+
+def _record_horizon_conflicts(
+    tracer: TraceLogger, decision_log: list[dict], facts: list[dict]
+) -> set[str]:
+    conflict_ids: set[str] = set()
+    for fact in operation_horizon_conflicts(facts):
+        message_id = str(fact.get("source_message_id", ""))
+        conflict_ids.add(message_id)
+        reason = (
+            f"ignored stated operation duration {fact.get('value')} {fact.get('unit')}; "
+            f"task requires a {PLAN_HORIZON_DAYS}-day horizon"
+        )
+        decision = {
+            "message_id": message_id or None,
+            "rule": "fixed_operation_horizon",
+            "decision": "kept_required_horizon",
+            "details": reason,
+        }
+        decision_log.append(decision)
+        tracer.add_decision(
+            message_id=decision["message_id"],
+            rule=decision["rule"],
+            decision=decision["decision"],
+            details=decision["details"],
+        )
+    return conflict_ids
 
 
 def main(argv: list[str]) -> int:
@@ -169,6 +196,7 @@ def main(argv: list[str]) -> int:
         irrelevant.extend(resolved["irrelevant"])
         decision_log.extend(d for d in resolved["decisions"] if d.get("rule") != "irrelevant_filter")
         _record_fact_conflicts(tracer, decision_log, resolved["stale"])
+        horizon_conflict_ids = _record_horizon_conflicts(tracer, decision_log, facts)
         active_source_ids = {str(f.get("source_message_id")) for f in facts if f.get("source_message_id") is not None}
         for d in resolved["decisions"]:
             if d.get("rule") == "irrelevant_filter":
@@ -198,6 +226,8 @@ def main(argv: list[str]) -> int:
             else:
                 status = "accepted"
                 reason = "extracted facts applied to the initial plan" if row.get("items") else "message read; no actionable fact extracted"
+                if str(row.get("id")) in horizon_conflict_ids:
+                    reason += f"; conflicting duration ignored under the required {PLAN_HORIZON_DAYS}-day horizon"
             _set_message_status(message_statuses, message_hash=row.get("msg_hash"), message_id=row.get("id"), status=status, reason=reason)
             decision_log.append({"message_id": row.get("id"), "rule": "initial_message_status", "decision": status, "details": reason})
             tracer.add_decision(message_id=row.get("id"), rule="initial_message_status", decision=status, details=reason)

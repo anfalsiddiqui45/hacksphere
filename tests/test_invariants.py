@@ -156,7 +156,7 @@ def test_higher_count_rule_can_come_from_another_message():
     assert decision["rule_source_message_id"] == "2"
 
 
-def test_plan_duration_comes_from_current_pack_not_sample_length():
+def test_operation_plan_keeps_required_five_day_horizon():
     facts = [
         {"area": "shelter", "type": "duration", "subject": "operation", "value": "9", "unit": "days"},
         {"area": "shelter", "type": "count", "subject": "families", "value": "10", "unit": "families"},
@@ -164,8 +164,34 @@ def test_plan_duration_comes_from_current_pack_not_sample_length():
         {"area": "food", "type": "rate", "subject": "family ration", "value": "2", "unit": "kg per family per day"},
     ]
     food = build_plan(facts, ["food"], {}).get("food", {})
-    assert food["days"] == 9
-    assert food["need_kg"] == 180
+    assert food["days"] == 5
+    assert food["need_kg"] == 100
+
+
+def test_default_plan_horizon_is_five_days_when_pack_omits_duration():
+    facts = [
+        {"area": "shelter", "type": "count", "subject": "families", "value": "10", "unit": "families"},
+        {"area": "shelter", "type": "ratio", "subject": "people per family", "value": "4", "unit": "people", "scope": "family"},
+        {"area": "food", "type": "rate", "subject": "family ration", "value": "2", "unit": "kg per family per day"},
+    ]
+    food = build_plan(facts, ["food"], {}).get("food", {})
+    assert food["days"] == 5
+    assert food["need_kg"] == 100
+
+
+def test_update_conflicting_with_five_day_horizon_is_rejected_with_reason():
+    row = {
+        "id": "new-duration",
+        "items": [{
+            "area": "shelter", "type": "duration", "subject": "operation",
+            "value": "9", "unit": "days", "raw_quote": "operation runs 9 days",
+        }],
+    }
+    verdict = evaluate_new_message(
+        new_message=row, candidate_plan={}, previous_plan={}, facts=[]
+    )
+    assert verdict["accepted"] is False
+    assert "required 5-day operation" in verdict["reason"]
 
 
 def test_family_count_aliases_conflict_across_differently_worded_subjects():
