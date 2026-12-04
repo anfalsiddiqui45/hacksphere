@@ -183,6 +183,23 @@ def test_family_count_aliases_conflict_across_differently_worded_subjects():
     assert family_counts[0]["value"] == "52"
 
 
+def test_fact_conflict_reason_is_in_printed_trace():
+    from run import _record_fact_conflicts
+    from trace import TraceLogger
+
+    tracer = TraceLogger()
+    decisions = []
+    _record_fact_conflicts(
+        tracer,
+        decisions,
+        [{"id": "old-count", "reason": "kept 52 over 40 under the higher-count rule from msg #2"}],
+    )
+    printed = tracer.to_text()
+    assert "fact_conflict_resolution" in printed
+    assert "higher-count rule from msg #2" in printed
+    assert decisions[0]["decision"] == "superseded"
+
+
 def test_reader_normalizes_fund_vehicle_and_shelter_requirement_types():
     from reader import BatchExtraction, _normalize_types
 

@@ -187,9 +187,10 @@ def _try_call_and_validate(
 
 	for _ in range(validation_attempts):
 		try:
+			system_prompt = _system_prompt()
 			payload, _, _ = client.call_json(
 				model_name=model_name,
-				system_prompt=_system_prompt(),
+				system_prompt=system_prompt,
 				user_prompt=prompt,
 				max_output_tokens=max_output_tokens,
 				deadline_monotonic=deadline_monotonic,
@@ -197,7 +198,7 @@ def _try_call_and_validate(
 				on_attempt=lambda output, tokens, error: tracer.add_model_call(
 					model_name=model_name,
 					area_tag="reading",
-					input_text=prompt,
+					input_text=f"SYSTEM:\n{system_prompt}\nUSER:\n{prompt}",
 					output_text=output,
 					usage=tokens,
 					error=error,
